@@ -10,6 +10,6 @@ mkdir -p "dist/$name"
 cp dist/bloodhomer LICENSE README.md "dist/$name/"
 cp -R licenses "dist/$name/"
 for t in makeTagDirectory makeUCSCfile findPeaks pos2bed.pl; do ln -s bloodhomer "dist/$name/$t"; done
-tar -czf "dist/$name.tar.gz" -C dist "$name"
+COPYFILE_DISABLE=1 tar -czf "dist/$name.tar.gz" -C dist "$name"
 rm -rf "dist/$name"
 echo "dist/$name.tar.gz"

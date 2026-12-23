@@ -14,6 +14,6 @@ for pair in linux-64:x86_64-unknown-linux-gnu linux-aarch64:aarch64-unknown-linu
   MACOSX_DEPLOYMENT_TARGET=11.0 blood build bloodhomer.main --release \
     --target "${pair#*:}" --emit ir -o "$PWD/dist/$name/ir/${pair%:*}"
 done
-tar -czf "dist/$name-conda-src.tar.gz" -C dist "$name"
+COPYFILE_DISABLE=1 tar -czf "dist/$name-conda-src.tar.gz" -C dist "$name"
 rm -rf "dist/$name"
 echo "dist/$name-conda-src.tar.gz"
