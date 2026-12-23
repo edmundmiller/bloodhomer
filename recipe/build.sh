@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# ir/<platform> is the LLVM IR Blood emitted for this target (scripts/package-source.sh);
+# src/ir/<platform> is the LLVM IR Blood emitted for this target (scripts/package-source.sh);
 # its bootstrap.sh compiles and links it with $CC and the flags recorded in MANIFEST.txt.
 cc="$SRC_DIR/ir-cc"
 if [[ "${target_platform}" == osx-* ]]; then
@@ -25,9 +25,9 @@ WRAPPER
 fi
 chmod +x "$cc"
 
-CC="$cc" JOBS="${CPU_COUNT}" sh "$SRC_DIR/ir/${target_platform}/bootstrap.sh"
+CC="$cc" JOBS="${CPU_COUNT}" sh "$SRC_DIR/src/ir/${target_platform}/bootstrap.sh"
 mkdir -p "$PREFIX/bin"
-cp "$SRC_DIR/ir/${target_platform}/blood0" "$PREFIX/bin/bloodhomer"
+cp "$SRC_DIR/src/ir/${target_platform}/blood0" "$PREFIX/bin/bloodhomer"
 for tool in makeTagDirectory makeUCSCfile findPeaks pos2bed.pl; do
     ln -s bloodhomer "$PREFIX/bin/$tool"
 done
