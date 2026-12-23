@@ -4,7 +4,8 @@
 # Env: BLOODHOMER  binary to test (default: build one into a temp dir)
 #      FIXTURES    what scripts/fetch-fixtures.sh downloaded (default .fixtures/)
 # Masks (golden/README.md): random track `color=R,G,B`; HOMER's usage and genome-list
-# text; Perl's "isn't numeric" warnings.
+# text; Perl's "isn't numeric" warnings. Under an emulator that rewrites argv[0] to the full
+# path (Rosetta's binfmt_misc), also the temp directory HOMER's `cmd=` lines then carry.
 set -uo pipefail
 pkg=$(cd "$(dirname "$0")/.." && pwd)
 golden=$pkg/golden
@@ -27,6 +28,16 @@ fail=0
 report() { # report <ok:0|1> <label>
   if [ "$1" -eq 0 ]; then echo "PASS $2"; else echo "FAIL $2"; fail=$((fail + 1)); fi
 }
+# Probe with `cat`, not the binary under test, so this can never hide a bloodhomer bug.
+ln -s "$(command -v cat)" "$tmp/tools/argv0probe"
+argv0=$(PATH="$tmp/tools:$PATH" argv0probe /proc/self/cmdline 2>/dev/null | tr '\0' '\n' | head -1)
+rm "$tmp/tools/argv0probe"
+if [ "$argv0" = "$tmp/tools/argv0probe" ]; then
+  echo "NOTE emulator rewrites argv[0]; masking $tmp/tools/ in outputs"
+  plain() { sed "s|$tmp/tools/||g"; }
+else
+  plain() { cat; }
+fi
 mask_color() { sed -E 's/color=[0-9]+,[0-9]+,[0-9]+/color=X/'; }
 mask_usage() { awk '/^\tUsage:|Available Genomes:/ { exit } /^Argument .* isn.t numeric/ { next } { print }'; }
 
@@ -65,16 +76,16 @@ for c in "${cases[@]}"; do
     want=$step/exit
     [ -f "$step/exit.bloodhomer" ] && want=$step/exit.bloodhomer
     [ "$status" = "$(cat "$want")" ]; report $? "$s exit=$status"
-    cmp -s "$tmp/stdout" "$step/stdout"; report $? "$s stdout"
-    cmp -s <(mask_usage < "$tmp/stderr") <(mask_usage < "$step/stderr"); report $? "$s stderr"
+    cmp -s <(plain < "$tmp/stdout") "$step/stdout"; report $? "$s stdout"
+    cmp -s <(plain < "$tmp/stderr" | mask_usage) <(mask_usage < "$step/stderr"); report $? "$s stderr"
     if [ -d "$step/files" ]; then
       while IFS= read -r f; do
         rel=${f#"$step/files/"}
         case $rel in
           *.gz.content)
             out=${rel%.content}
-            cmp -s <(gzip -dc "$work/$out" 2>/dev/null | mask_color) <(mask_color < "$f"); report $? "$s $out" ;;
-          *) cmp -s "$work/$rel" "$f"; report $? "$s $rel" ;;
+            cmp -s <(gzip -dc "$work/$out" 2>/dev/null | plain | mask_color) <(mask_color < "$f"); report $? "$s $out" ;;
+          *) cmp -s <(plain < "$work/$rel") "$f"; report $? "$s $rel" ;;
         esac
       done < <(find "$step/files" -type f | LC_ALL=C sort)
     fi
