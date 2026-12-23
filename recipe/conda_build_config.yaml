@@ -1,0 +1,5 @@
+# Blood needs clang 16 or later.
+c_compiler:
+  - clang                  # [linux or osx]
+c_compiler_version:
+  - 19                     # [linux or osx]
