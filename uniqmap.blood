@@ -1,0 +1,83 @@
+namespace bloodhomer
+
+// `UniqMapChrs`: per-base unique-mappability bitmaps (`<chr>.p.uniqmap`, `<chr>.n.uniqmap`).
+
+/// One chromosome's two strand bitmaps, `size` bits each, LSB first.
+pub struct UniqMapChrom {
+    pub size: u64 = 0
+    pub plus: Vec<u8> = []
+    pub minus: Vec<u8> = []
+}
+
+/// A uniqmap directory HOMER would crash or quit on.
+pub struct UniqMapInvalid { pub message: str }
+
+/// A missing plus file means "nothing mappable", which still adjusts the profile.
+pub fn load_uniqmap_chrom(dir: str, chrom: str) -> UniqMapChrom
+    needs { std.sys.Fs } fails { std.sys.IoError, UniqMapInvalid } {
+    let plus_path = "$dir/$chrom.p.uniqmap"
+    if !std.sys.Fs.exists(plus_path)? { return UniqMapChrom {} }
+    let plus = std.sys.Fs.read(plus_path)?
+    let minus = std.sys.Fs.read("$dir/$chrom.n.uniqmap")?
+    if plus.len() < 4 || minus.len() < 4 ||
+        std.bytes.load_u32_le(plus.view_of(), 0) != std.bytes.load_u32_le(minus.view_of(), 0) {
+        fail UniqMapInvalid { message: "Something is probably wrong with your uniqmap files for $chrom" }
+    }
+    let size = std.bytes.load_u32_le(plus.view_of(), 0).to_u64()
+    let bytes = size / 8 + 1
+    let map = UniqMapChrom { size, plus: [0u8 for _ in 0..bytes], minus: [0u8 for _ in 0..bytes] }
+    for i in 0..std.num.min(bytes, plus.len() - 4) { map.plus[i] = plus[i + 4] }
+    for i in 0..std.num.min(bytes, minus.len() - 4) { map.minus[i] = minus[i + 4] }
+    map
+}
+
+priv fn mappable_bit(bits: [u8], i: u64) -> u32 { ((bits[i / 8] >> (i % 8).to_u8()) & 1).to_u32() }
+
+/// `buildUniqMapProfile`: fraction of mappable positions in the `fraglen` window before
+/// each base, for `length` bases.
+pub fn UniqMapChrom.profile(m: UniqMapChrom, strand: u8, fraglen: u64, length: u64) -> Vec<f32> {
+    let levels: Vec<f32> = Vec.filled(length, 0.0)
+    if strand == 0 {
+        let current: u32 = 0
+        for i in 0..std.num.min(m.size, if length > 0 { length - 1 } else { 0 }) {
+            current += mappable_bit(m.plus.view_of(), i)
+            if i > fraglen { current -= mappable_bit(m.plus.view_of(), i - fraglen) }
+            levels[i + 1] += current.to_f32()
+        }
+    } else {
+        let current: f32 = 0.0
+        let k = m.size
+        while k > 0 {
+            k -= 1
+            current += mappable_bit(m.minus.view_of(), k).to_f32()
+            if k + fraglen < m.size { current -= mappable_bit(m.minus.view_of(), k + fraglen).to_f32() }
+            if k + 1 < length { levels[k + 1] += current }
+        }
+    }
+    for i in m.size..length { levels[i] = 0.0 }
+    let total = fraglen.to_f32()
+    for level in mut levels { level /= total }
+    levels
+}
+
+/// `adjustProfile`: fill unmappable stretches with the preceding average.
+pub fn adjust_uniqmap_profile(mut profile: [f32], mapped: [f32], strand: u8, fraglen: u64, length: u64) {
+    let min_level = (1.0 / fraglen.to_f64()).to_f32()
+    let sum: f32 = 0.0
+    let n: f32 = 0.0
+    for i in 1..length {
+        let at = if strand == 1 { length - i - 1 } else { i }
+        let level = mapped[at]
+        if n.to_f64() > 0.5 && level.to_f64() < 1.0 - min_level.to_f64() {
+            profile[at] = profile[at] + (sum / n) * (1.0f32 - level)
+        }
+        if i <= fraglen {
+            n += 1.0
+            sum += profile[at]
+        } else {
+            sum += profile[at]
+            sum -= profile[if strand == 1 { at + fraglen } else { at - fraglen }]
+        }
+        if sum < 0.0 { sum = 0.0 }
+    }
+}

@@ -21,6 +21,7 @@ priv fn run_homer_tool(tool: str, args: [str], cmd: str) -> u8
     try {
         if tool == "makeTagDirectory" { make_tag_directory(args, cmd)? }
         else if tool == "makeUCSCfile" { make_ucsc_file(args)? }
+        else if tool == "findPeaks" { find_peaks(args, cmd)? }
         else { std.sys.Stdio.eprintln("!!! $tool is not ported yet !!!"); 1 }
     } catch {
         std.sys.IoError { kind, path } => {
