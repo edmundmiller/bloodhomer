@@ -1,0 +1,145 @@
+// Copied verbatim from ~/src/seqera/bloodqc bloodqc/bam/tiles.blood, bloodqc @ 16526480f150.
+// Do not edit here; only bam_adapter.blood may name bloodqc.* (see PORTMAP.md).
+namespace bloodqc
+
+/// One owned, record-aligned BAM range. A record belongs to the BGZF group
+/// that contains the first byte of its length prefix, even if the body spans groups.
+@derive(Default)
+pub struct BamTile {
+    priv bytes: Vec<u8> = []
+    priv start: u64 = 0
+    priv end: u64 = 0
+    priv byte_offset: u64 = 0
+    priv id: u64 = 0
+    priv first: u64 = 0
+    priv count: u64 = 0
+}
+
+/// Monotone tile ID (groups without record starts are omitted).
+pub fn BamTile.tile_id(t: BamTile) -> u64 { t.id }
+
+/// Half-open record ordinal range, including records continued into later groups.
+pub fn BamTile.ordinal_range(t: BamTile) -> (u64, u64) { (t.first, t.first + t.count) }
+
+/// Decode and visit borrowed record views; no Tasks effect is needed to fail or stop.
+pub fn BamTile.visit(t: BamTile, h: BamHeader, visit: (BamRecord) -> () fails E)
+    -> u64 fails { E, BamError } {
+    let refs = h.refs.len().to_i64()
+    let at = t.start
+    let count: u64 = 0
+    while at < t.end {
+        // The framer has already checked the lengths. The worker validates bodies.
+        let next = at + 4 + std.bytes.load_u32_le(t.bytes, at).to_u64()
+        let r = parse_bam_alignment(t.bytes[at + 4..next], refs, t.byte_offset + at)?
+        visit(r)?
+        count += 1
+        at = next
+    }
+    count
+}
+
+/// BAM pull reader with bounded BGZF windows and one incomplete frame in flight.
+pub struct BamBatchReader {
+    priv bgzf: BgzfReader
+    priv header_reader: BamHeaderReader = BamHeaderReader {}
+    priv carry: BamTile = BamTile {}
+    priv spares: Vec<Vec<u8>> = []
+    priv byte_offset: u64 = 0
+    priv next_id: u64 = 0
+    priv next_record: u64 = 0
+    priv eof: bool = false
+}
+
+/// Open reader state; the caller owns and closes the input file descriptor.
+pub fn BamBatchReader.new(threads: u64, blocks_per_tile: u64) -> BamBatchReader fails { BamError } {
+    BamBatchReader { bgzf: new_bgzf_reader(threads, blocks_per_tile)? }
+}
+
+/// Available before any tile is visited and after EOF on a header-only BAM.
+pub fn BamBatchReader.bam_header(r: BamBatchReader) -> Option<view BamHeader> from { r } {
+    if r.header_reader.field is .Record { .Some(r.header_reader.header) } else { .None }
+}
+
+/// Number of complete physical records framed so far, including the unplaced tail.
+pub fn BamBatchReader.framed_records(r: BamBatchReader) -> u64 { r.next_record }
+
+/// Reuse an ordinary tile buffer after its views have died. Oversize buffers are dropped.
+pub fn BamBatchReader.recycle_tile(mut r: BamBatchReader, move tile: BamTile) {
+    if tile.bytes.len() <= r.bgzf.blocks * BGZF_MAX && r.spares.len() < r.bgzf.lanes.len() {
+        let BamTile { bytes, .. } = move tile
+        r.spares.push(move bytes)
+    }
+}
+
+priv fn finish_bam_tile(mut r: BamBatchReader, mut ready: Vec<BamTile>, move tile: BamTile) {
+    r.next_record += tile.count
+    ready.push(move tile)
+}
+
+priv fn frame_bam_group(mut r: BamBatchReader, mut ready: Vec<BamTile>, move bytes: Vec<u8>)
+    fails { BamError } {
+    let offset = r.byte_offset
+    r.byte_offset += bytes.len()
+    let start = read_bam_header_chunk(mut r.header_reader, bytes)?
+    if start == bytes.len() { return }
+
+    if !r.carry.bytes.is_empty() {
+        let at = r.carry.end
+        let (n, complete) = extend_bam_frame(mut r.carry.bytes, at, .Record, bytes[start..],
+            r.carry.byte_offset + at)?
+        start += n
+        if !complete { return }
+        let carried = std.mem.take(mut r.carry)
+        carried.end = carried.bytes.len()
+        carried.count += 1
+        finish_bam_tile(mut r, mut ready, move carried)
+    }
+    if start == bytes.len() { return }
+
+    let tile = BamTile { bytes: move bytes, start, end: start, byte_offset: offset,
+        id: r.next_id, first: r.next_record }
+    r.next_id += 1
+    while tile.bytes.len() - tile.end >= 4 {
+        let at = tile.end
+        let size = bam_frame_size(.Record, tile.bytes[at..], offset + at)?
+        if size > tile.bytes.len() - at { break }
+        tile.count += 1
+        tile.end += size
+    }
+    if tile.end < tile.bytes.len() { r.carry = move tile }
+    else { finish_bam_tile(mut r, mut ready, move tile) }
+}
+
+priv fn frame_bam_window(mut r: BamBatchReader, mut ready: Vec<BamTile>, used: u64) fails { BamError } {
+    if used == 0 {
+        check_bam_end(r.header_reader, r.carry.bytes, r.carry.byte_offset + r.carry.end)?
+        r.eof = true
+        return
+    }
+    for i in 0..used {
+        let bytes = std.mem.take(mut r.bgzf.lanes[i].out)
+        r.bgzf.lanes[i].out = r.spares.pop() ?? []
+        frame_bam_group(mut r, mut ready, move bytes)?
+    }
+}
+
+/// Pull the next owned tiles in file order (empty only at validated EOF).
+/// No tile or record view borrows the reader; results may be handed to workers.
+pub fn BamBatchReader.next_batch(mut r: BamBatchReader, fd: std.os.Fd) -> Vec<BamTile>
+    needs { std.sys.Fs, std.tasks.Tasks } fails { BamError, std.sys.IoError } {
+    let ready: Vec<BamTile> = []
+    while !r.eof && ready.is_empty() {
+        // Drain the previous window, then extend a large carry one group at a time.
+        let used = read_bgzf_batch(mut r.bgzf, fd, r.carry.bytes.len() > r.bgzf.blocks * BGZF_MAX)?
+        frame_bam_window(mut r, mut ready, used)?
+    }
+    ready
+}
+
+/// Take the header after EOF checks passed; a partially read stream cannot finish.
+pub fn BamBatchReader.finish(move r: BamBatchReader) -> BamHeader fails { BamError } {
+    if !r.eof { fail BamError { message: "Cannot finish BAM batch reader before EOF" } }
+    let BamBatchReader { header_reader, .. } = move r
+    let BamHeaderReader { header, .. } = move header_reader
+    move header
+}

@@ -1,0 +1,122 @@
+// Copied verbatim from ~/src/seqera/bloodqc bloodqc/bam/aux.blood, bloodqc @ 16526480f150.
+// Do not edit here; only bam_adapter.blood may name bloodqc.* (see PORTMAP.md).
+namespace bloodqc
+
+/// Borrowed auxiliary value. Z/H exclude NUL; B includes subtype and u32 count.
+@derive(Copy)
+pub struct BamAux { pub kind: u8, pub data: [u8] }
+
+priv fn aux_width(kind: u8) -> u64 {
+    match kind {
+        'c' | 'C' => 1,
+        's' | 'S' => 2,
+        'i' | 'I' | 'f' => 4,
+        _ => 0,
+    }
+}
+
+// Most BAM strings terminate in the first word (MD) or the second (PG/RG).
+// The low bit hit is exact even when subtraction borrows across a zero byte.
+@inline(always)
+priv fn bam_aux_find_nul(d: [u8], start: u64) -> u64 {
+    let at = start
+    for _ in 0..2 {
+        if d.len() - at < 8 { break }
+        let word = std.bytes.load_u64_le(d, at)
+        let hits = word.wrapping_sub(0x0101010101010101) & (word ^ 0xffffffffffffffff) & 0x8080808080808080
+        if hits != 0 { return at + hits.trailing_zeros() / 8 }
+        at += 8
+    }
+    std.bytes.find_byte(d, at, d.len(), 0)
+}
+
+// Return the following field's offset (including Z/H's NUL), or zero for
+// malformed bytes. Callers attach the appropriate record- or aux-relative offset.
+priv fn bam_aux_next(d: [u8], at: u64) -> u64 {
+    if d.len() - at < 3 { return 0 }
+    let kind = d[at + 2]
+    let start = at + 3
+    let end = match kind {
+        'Z' | 'H' => bam_aux_find_nul(d, start) + 1,
+        'B' => {
+            if d.len() - start < 5 { return 0 }
+            let size = aux_width(d[start])
+            if size == 0 { return 0 }
+            start + 5 + size * std.bytes.load_u32_le(d, start + 1).to_u64()
+        },
+        _ => {
+            let size = if kind == 'A' { 1 } else { aux_width(kind) }
+            if size == 0 { return 0 }
+            start + size
+        },
+    }
+    if end > d.len() { 0 } else { end }
+}
+
+// RustQC's BAM adapter eagerly converts the entire aux slice into a RecordBuf,
+// unlike htslib's usual lazy lookup. Validate the encoding but don't materialize
+// values. Check four adjacent c/C fields together, without parsing their tags,
+// for the common short-integer suffix. Any other layout uses the field decoder.
+priv fn check_bam_aux_encoding(d: [u8], body_at: u64) fails { std.Malformed } {
+    let at: u64 = 0
+    let n = d.len()
+    let scalar_tail = n
+    if n >= 16 {
+        let a = std.bytes.load_u64_le(d, n - 16)
+        let b = std.bytes.load_u64_le(d, n - 8)
+        let mask: u64 = 0x00df000000df0000
+        let cc: u64 = 0x0043000000430000
+        if ((a ^ cc) | (b ^ cc)) & mask == 0 { scalar_tail = n - 16 }
+    }
+    while at < n {
+        // The candidate suffix is only meaningful after reaching it by parsing
+        // from byte zero; arbitrary string or array bytes can match the mask.
+        if at == scalar_tail { return }
+        if n - at < 3 { fail std.Malformed { at: body_at + at } }
+        let kind = d[at + 2]
+        let next = if kind == 'Z' || kind == 'H' { bam_aux_find_nul(d, at + 3) + 1 }
+            else { bam_aux_next(d, at) }
+        if next == 0 || next > n { fail std.Malformed { at: body_at + at } }
+        at = next
+    }
+}
+
+/// Return the first matching tag (including empty strings and zero values).
+priv fn bam_aux(r: BamRecord, tag: [u8]) -> Option<BamAux> from { r } fails { std.Malformed } {
+    bam_aux_bytes(r.aux_bytes, tag)?
+}
+
+priv fn bam_aux_bytes(d: [u8], tag: [u8]) -> Option<BamAux> from { d } fails { std.Malformed } {
+    if tag.len() != 2 { fail std.Malformed { at: 0 } }
+    let at: u64 = 0
+    while at < d.len() {
+        let next = bam_aux_next(d, at)
+        if next == 0 { fail std.Malformed { at } }
+        if d[at] == tag[0] && d[at + 1] == tag[1] {
+            let kind = d[at + 2]
+            let end = if kind == 'Z' || kind == 'H' { next - 1 } else { next }
+            return .Some(BamAux { kind, data: d[at + 3..end] })
+        }
+        at = next
+    }
+    .None
+}
+
+/// A present, well-formed BAM auxiliary tag is not an integer.
+@derive(Copy, Show)
+pub struct BamAuxTypeError { pub actual: u8 }
+
+/// Decode an integer tag; distinguish missing, zero, wrong type and malformed bytes.
+priv fn bam_aux_int(r: BamRecord, tag: [u8]) -> Option<i64> fails { std.Malformed, BamAuxTypeError } {
+    let .Some(v) = bam_aux(r, tag)? else { return .None }
+    let n = match v.kind {
+        'C' => v.data[0].to_i64(),
+        'c' => v.data[0].to_i8().to_i64(),
+        'S' => std.bytes.load_u16_le(v.data, 0).to_i64(),
+        's' => std.bytes.load_i16_le(v.data, 0).to_i64(),
+        'I' => std.bytes.load_u32_le(v.data, 0).to_i64(),
+        'i' => std.bytes.load_i32_le(v.data, 0).to_i64(),
+        _ => fail BamAuxTypeError { actual: v.kind },
+    }
+    .Some(n)
+}

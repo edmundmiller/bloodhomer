@@ -1,0 +1,7 @@
+// Copied verbatim (one declaration) from ~/src/seqera/bloodqc bloodqc/engine/qc_plan.blood,
+// bloodqc @ 16526480f150: `bam_pipeline.blood` names it.
+namespace bloodqc
+
+/// Half-open physical record ordinal range of a tile, with a stable group ID.
+@derive(Copy)
+pub struct QcTileRange { pub id: u64, pub first: u64, pub end: u64 }

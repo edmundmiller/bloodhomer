@@ -1,0 +1,303 @@
+namespace bloodhomer
+
+// `makeTagDirectory <dir> -genome <fasta> -checkGC <bam>` (cpp/makeTagDirectory.cpp).
+
+priv const MAX_READ_LENGTH: u64 = 32000
+priv const MAX_TAGS_PER_BP: u64 = 32000
+
+/// Parsed command line. `error` paths print HOMER's text and exit with its code.
+pub struct TagDirectoryOptions {
+    pub directory: str
+    pub genome: Option<str> = .None
+    pub check_gc: bool = false
+    /// `-genome` names a path that does not exist.
+    pub missing_genome: bool = false
+    pub bams: Vec<str> = []
+}
+
+/// Values HOMER stores in `tagInfo.txt`, filled in as the statistics run.
+pub struct TagStats {
+    pub total_tags: f64 = 0.0
+    pub total_positions: u64 = 0
+    pub gsize: i64 = 0
+    pub tbp: f64 = 0.0
+    pub fragment_length: i64 = -123456789
+    pub peak_size: i64 = -123456789
+    pub average_tags_per_position: f64 = 0.0
+    pub median_tags_per_position: i64 = -1
+    pub average_tag_length: f64 = 0.0
+    pub gc_average: f64 = -1.0
+}
+
+priv fn usage_error(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    std.sys.Stdio.eprintln("\n\tUsage: makeTagDirectory <directory> <alignment file 1> [file 2] ... [options]\n")
+    std.sys.Stdio.eprintln("\tbloodhomer supports: <directory> [-genome <fasta>] [-checkGC] <file.bam> ...")
+    0
+}
+
+// Options HOMER's makeTagDirectory accepts that are not ported.
+priv const TAG_DIRECTORY_OTHER_OPTIONS: str = " -keep -keepOne -keepAll -unique -read1 -read2 -totalReads -mask -update -flip -C -forceBED -assignMidPoint -directional -rmsoft -omitSN -force5th -single -chrOnly -illuminaPE -bowtiePE -normGC -normLength -normOligo -mCcontext -oligoStart -oligoEnd -restrictionSiteLength -minCounts -PEbgLength -normFixedOligo -removePEbg -removeSpikes -mis -sspe -mapq -rsmis -freqStart -freqEnd -minlen -maxlen -removeSelfLigation -removeRestrictionEnds -iterNorm -minNormRatio -maxNormRatio -filterReads -restrictionSite -both -one -onlyOne -none -tbp -name -precision -len -fragLength -format "
+
+priv fn is_regular_file(path: str) -> bool needs { std.sys.Fs } {
+    let meta = try std.sys.Fs.stat_os(std.path.OsPath.from_str(path))
+    if !(meta is .Ok(_)) { return false }
+    let fd = try std.sys.Fs.open(path, .Read)
+    let .Ok(open) = move fd else { return false }
+    let info = try std.sys.Fs.stat_fd(open)
+    std.sys.Fs.close_quiet(move open)
+    let .Ok(s) = info else { return false }
+    s.kind is .File
+}
+
+/// Parse arguments, echoing HOMER's messages; `.Err` carries the exit status.
+pub fn parse_tag_directory_args(args: [str]) -> Result<TagDirectoryOptions, u8>
+    needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() == 0 { return .Err(usage_error("")) }
+    if args[0].starts_with("-") {
+        return .Err(usage_error("\n!!!!!!!!!!!!\n\tNEED to specify directory with first argument!!!"))
+    }
+    let options = TagDirectoryOptions { directory: args[0].clone() }
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i].clone()
+        if a == "-genome" && i + 1 < args.len() {
+            i += 1
+            let genome = args[i].clone()
+            // HOMER drops a trailing `r` (the masked-genome suffix) from any genome name.
+            if genome.ends_with("r") { genome = genome[..genome.len() - 1].clone() }
+            if is_regular_file(genome) {
+                std.sys.Stdio.eprintln("\tCustom genome sequence file: $genome")
+            } else if std.sys.Fs.exists(genome) ?? false {
+                return .Err(unsupported_option("makeTagDirectory", "a genome directory ($genome); pass one FASTA file"))
+            } else {
+                // HOMER never checks its `stat` call, and takes a path that does not
+                // exist for an empty sequence directory.
+                std.sys.Stdio.eprintln("\tCustom genome sequence directory: $genome")
+                options.missing_genome = true
+            }
+            options.genome = .Some(genome)
+        } else if a == "-checkGC" {
+            options.check_gc = true
+        } else if a.starts_with("-") {
+            if TAG_DIRECTORY_OTHER_OPTIONS.contains(" $a ") {
+                return .Err(unsupported_option("makeTagDirectory", a))
+            }
+            return .Err(usage_error("!!! Couldn't recognize: $a !!!"))
+        } else if a.ends_with(".bam") && !a.contains(",") {
+            std.sys.Stdio.eprintln("\tWill parse file: $a")
+            options.bams.push(a)
+        } else {
+            return .Err(unsupported_option("makeTagDirectory", "the input $a (single-file BAM only)"))
+        }
+        i += 1
+    }
+    if options.bams.len() == 0 {
+        return .Err(usage_error("!!! No input files specified!!!"))
+    }
+    std.sys.Stdio.eprintln("")
+    .Ok(options)
+}
+
+priv fn remove_tag_files(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name.ends_with(".tags.tsv") && !entry.name.starts_with(".") {
+            std.sys.Fs.remove("$dir/${entry.name}")?
+        }
+    }
+}
+
+/// `tagLengthDistribution.txt`; sets the average tag length.
+pub fn tag_length_distribution(chroms: [ChromTags], order: [u64], mut stats: TagStats) -> std.bytes.Bytes {
+    let dist: Vec<f64> = [0.0 for _ in 0..MAX_READ_LENGTH]
+    for c in order {
+        for t in chroms[c].tags {
+            let len = std.num.clamp(t.len.to_i64(), 0, MAX_READ_LENGTH.to_i64() - 1).to_u64()
+            dist[len] += t.v.to_f64()
+        }
+    }
+    let average: f64 = 0.0
+    let max_value: u64 = 0
+    for i in 0..MAX_READ_LENGTH {
+        dist[i] /= stats.total_tags
+        if dist[i] > 0.0 { max_value = i }
+        average += i.to_f64() * dist[i]
+    }
+    stats.average_tag_length = average
+    let out = std.bytes.Bytes.new()
+    out.push_str("Tag Length (Average tag length = ")
+    push_c_fixed(mut out, average, 6)
+    out.push_str(")\tFraction of Tags\n")
+    for i in 0..=max_value {
+        out.push_u64(i)
+        out.push_byte('\t')
+        push_c_fixed(mut out, dist[i], 6)
+        out.push_byte('\n')
+    }
+    out
+}
+
+/// `tagCountDistribution.txt`; sets the average and median tags per position.
+pub fn tag_count_distribution(chroms: [ChromTags], order: [u64], mut stats: TagStats) -> std.bytes.Bytes {
+    let dist: Vec<f64> = [0.0 for _ in 0..MAX_TAGS_PER_BP]
+    for c in order {
+        for t in chroms[c].tags {
+            let v = std.num.min(t.v.to_f64().floor().to_u64(), MAX_TAGS_PER_BP - 1)
+            dist[v] += 1.0
+        }
+    }
+    let average: f64 = 0.0
+    let max_value: u64 = 0
+    // HOMER accumulates this one in a float.
+    let running: f32 = 0.0
+    for i in 0..MAX_TAGS_PER_BP {
+        dist[i] /= stats.total_positions.to_f64()
+        if dist[i] > 0.0 { max_value = i }
+        average += i.to_f64() * dist[i]
+        if running.to_f64() < 0.5 && running.to_f64() + dist[i] > 0.5 {
+            stats.median_tags_per_position = i.to_i64()
+        }
+        running = (running.to_f64() + dist[i]).to_f32()
+    }
+    stats.average_tags_per_position = average
+    let out = std.bytes.Bytes.new()
+    out.push_str("Tags per tag position (Median = ")
+    out.push_i64(stats.median_tags_per_position)
+    out.push_str(", tags per genomic bp = ")
+    push_c_fixed(mut out, stats.tbp, 3)
+    out.push_str(")\tFraction of Positions\n")
+    for i in 0..=max_value {
+        out.push_u64(i)
+        out.push_byte('\t')
+        push_c_fixed(mut out, dist[i], 6)
+        out.push_byte('\n')
+    }
+    out
+}
+
+// HOMER's clonality warnings on stderr.
+priv fn report_tags_per_position(stats: TagStats) needs { std.sys.Stdio } {
+    let ideal = (stats.tbp * 2.0 + 0.001).ceil().to_i64()
+    let median = stats.median_tags_per_position
+    std.sys.Stdio.eprintln("\tMedian tags per position = $median (ideal: $ideal)")
+    std.sys.Stdio.eprintln("\tAverage tags per position = ${c_fixed(stats.average_tags_per_position, 3)}")
+    if median <= ideal { return }
+    std.sys.Stdio.eprintln("\t\t!! Might have some clonal amplification in this sample if sonication was used")
+    if median > ideal * 3 {
+        std.sys.Stdio.eprintln("\t\tIf this is ChIP-Seq using sonicated fragments, consider adding the option \"-tbp $ideal\"")
+    } else {
+        std.sys.Stdio.eprintln("\t\tIf using BED files, try using -forceBED to ignore the 5th column")
+    }
+    std.sys.Stdio.eprintln("\t\tIgnore if analyzing RNA, MNase, etc. data")
+}
+
+/// `tagInfo.txt` (`TagLibrary::printTagInfo`).
+pub fn tag_info_text(chroms: [ChromTags], order: [u64], stats: TagStats, genome: Option<str>, cmd: str)
+    -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("name\tUnique Positions\tTotal Tags\ngenome")
+    if genome is .Some(path) {
+        out.push_byte('=')
+        out.push_str(path)
+    }
+    out.push_byte('\t')
+    out.push_u64(stats.total_positions)
+    out.push_byte('\t')
+    push_c_fixed(mut out, stats.total_tags, 1)
+    out.push_str("\nfragmentLengthEstimate=")
+    out.push_i64(stats.fragment_length)
+    out.push_str("\t\t\npeakSizeEstimate=")
+    out.push_i64(stats.peak_size)
+    out.push_str("\t\t\ntagsPerBP=")
+    push_c_fixed(mut out, stats.tbp, 6)
+    out.push_str("\t\t\naverageTagsPerPosition=")
+    push_c_fixed(mut out, stats.average_tags_per_position, 3)
+    out.push_str("\t\t\nmedianTagsPerPosition=")
+    out.push_i64(stats.median_tags_per_position)
+    out.push_str("\t\t\naverageTagLength=")
+    push_c_fixed(mut out, stats.average_tag_length, 3)
+    out.push_str("\t\t\ngsizeEstimate=")
+    out.push_i64(stats.gsize)
+    out.push_str("\t\t\naverageFragmentGCcontent=")
+    push_c_fixed(mut out, stats.gc_average, 3)
+    out.push_str("\t\t\n")
+    for c in order {
+        out.push_str(chroms[c].name)
+        out.push_byte('\t')
+        out.push_u64(chroms[c].tags.len())
+        out.push_byte('\t')
+        push_c_fixed(mut out, chroms[c].total, 1)
+        out.push_byte('\n')
+    }
+    out.push_str("cmd=")
+    out.push_str(cmd)
+    out.push_str("\t\t\n")
+    out
+}
+
+/// Run makeTagDirectory; returns HOMER's exit status.
+pub fn make_tag_directory(args: [str], cmd: str) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { BamInputError, std.sys.IoError } {
+    let options = match parse_tag_directory_args(args) {
+        .Ok(o) => o,
+        .Err(code) => return code,
+    }
+    let dir = options.directory.clone()
+    std.sys.Stdio.eprintln("\tCreating directory: $dir and removing existing *.tags.tsv")
+    remove_tag_files(dir)?
+
+    let parse = new_tag_parse()
+    for bam in options.bams {
+        std.sys.Stdio.eprintln("\n\tTreating $bam as a bam file\n\tReading alignment file $bam")
+        read_bam_tags(bam, mut parse)?
+    }
+    if parse.total < 1.0 {
+        std.sys.Stdio.eprintln("\t!!! Something is wrong - no reads were added to tag directory !!!")
+        std.sys.Stdio.eprintln("\t!!! Check your input files or the makeTagDirectory command options... !!!")
+        for i in 0..parse.chroms.len() {
+            std.sys.Fs.write("$dir/${parse.chroms[i].name}.tags.tsv", parse.raw[i].view_of().to_vec())?
+        }
+        return 0
+    }
+
+    std.sys.Stdio.eprintln("\n\tOptimizing tag files...")
+    let chroms = std.mem.take(mut parse.chroms)
+    let order = homer_chrom_sorted([c.name.clone() for c in chroms].view_of())
+    let stats = TagStats {}
+    for c in order {
+        optimize_chrom(mut chroms[c])
+        stats.total_tags += chroms[c].total
+        stats.total_positions += chroms[c].tags.len()
+        stats.gsize += chroms[c].size
+        let out = std.bytes.Bytes.with_capacity(chroms[c].tags.len() * (chroms[c].name.len() + 20))
+        for t in chroms[c].tags {
+            push_tag_line(mut out, "", chroms[c].name, t)
+        }
+        write_output("$dir/${chroms[c].name}.tags.tsv", move out)?
+    }
+    std.sys.Stdio.eprintln("\tEstimated genome size = ${stats.gsize}")
+    if stats.gsize > 1 {
+        stats.tbp = stats.total_tags / stats.gsize.to_f64()
+        std.sys.Stdio.eprintln("\tEstimated average read density = ${c_fixed(stats.tbp, 6)} per bp")
+    }
+    std.sys.Stdio.eprintln("\tTotal Tags = ${c_fixed(stats.total_tags, 1)}")
+    std.sys.Stdio.eprintln("\tTotal Positions = ${stats.total_positions}")
+
+    write_output("$dir/tagLengthDistribution.txt",
+        tag_length_distribution(chroms.view_of(), order.view_of(), mut stats))?
+    std.sys.Stdio.eprintln("\tAverage tag length = ${c_fixed(stats.average_tag_length, 1)}")
+    write_output("$dir/tagCountDistribution.txt",
+        tag_count_distribution(chroms.view_of(), order.view_of(), mut stats))?
+    report_tags_per_position(stats)
+    write_output("$dir/tagAutocorrelation.txt",
+        tag_autocorrelation(chroms.view_of(), order.view_of(), mut stats))?
+    if options.check_gc && options.genome is .Some(genome) {
+        std.sys.Stdio.eprintln("\tChecking GC bias...")
+        let source = if options.missing_genome { GenomeSource.Missing(genome.clone()) } else { GenomeSource.Fasta(genome.clone()) }
+        check_gc_bias(dir, source, chroms.view_of(), order.view_of(), mut stats)?
+    }
+    write_output("$dir/tagInfo.txt",
+        tag_info_text(chroms.view_of(), order.view_of(), stats, options.genome, cmd))?
+    0
+}

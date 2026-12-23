@@ -1,0 +1,156 @@
+namespace bloodhomer
+
+// Per-chromosome tags: HOMER `Tag`, `ChrTags::optimizeTags`/`readTagFile`, `Tag::print`.
+
+/// One tag position: 1-based 5' position, read length, weight and strand (0 `+`, 1 `-`).
+@derive(Copy)
+pub struct Tag { pub p: i32, pub len: i32, pub v: f32, pub d: u8 }
+
+/// All tags of one chromosome.
+pub struct ChromTags {
+    pub name: str
+    pub tags: Vec<Tag> = []
+    /// Largest position seen (HOMER `appearentSize`).
+    pub size: i64 = 0
+    /// Sum of tag weights.
+    pub total: f64 = 0.0
+}
+
+/// HOMER `cmpTags` key. Length is compared as a signed char, so lengths 256 apart tie.
+@inline
+pub fn homer_tag_key(t: Tag) -> u64 {
+    (t.p.to_u64() << 16) | (t.d.to_u64() << 8) | (t.len.to_u8() ^ 128).to_u64()
+}
+
+/// Stable sort by HOMER's tag key, then fold neighbours with equal position, strand and length.
+pub fn merge_tags(mut tags: Vec<Tag>) {
+    let sorted = for i in 1..tags.len() {
+        if homer_tag_key(tags[i]) < homer_tag_key(tags[i - 1]) { break false }
+    } else {
+        true
+    }
+    if !sorted { tags.sort_by_key { t => homer_tag_key(t) } }
+    if tags.len() == 0 { return }
+    let last: u64 = 0
+    let previous = tags[0]
+    for i in 1..tags.len() {
+        let t = tags[i]
+        if t.p == previous.p && t.d == previous.d && t.len == previous.len {
+            tags[last].v += t.v
+        } else {
+            last += 1
+            tags[last] = t
+        }
+        previous = t
+    }
+    tags.truncate(last + 1)
+}
+
+/// Sort and merge one chromosome's freshly parsed tags (`ChrTags::optimizeTagFile`).
+pub fn optimize_chrom(mut c: ChromTags) {
+    let total: f64 = 0.0
+    let size: i64 = 0
+    for t in c.tags {
+        total += t.v.to_f64()
+        size = std.num.max(size, t.p.to_i64())
+    }
+    c.total = total
+    c.size = size
+    merge_tags(mut c.tags)
+}
+
+/// `*.tags.tsv` rows: `name\tchr\tpos\tdir\tvalue\tlength`, the name empty once merged.
+pub fn push_tag_line(mut out: std.bytes.Bytes, name: [u8], chrom: str, t: Tag) {
+    out.push_bytes(name)
+    out.push_byte('\t')
+    out.push_str(chrom)
+    out.push_byte('\t')
+    out.push_i64(t.p.to_i64())
+    out.push_byte('\t')
+    out.push_u64(t.d.to_u64())
+    out.push_byte('\t')
+    // Weights are sums of 1 and 0.5, exact in one decimal.
+    let twice = t.v * 2.0
+    let halves = twice.to_u64()
+    if halves.to_f32() == twice {
+        out.push_u64(halves / 2)
+        out.push_str(if halves % 2 == 0 { ".0" } else { ".5" })
+    } else {
+        push_c_fixed(mut out, t.v.to_f64(), 1)
+    }
+    out.push_byte('\t')
+    out.push_i64(t.len.to_i64())
+    out.push_byte('\n')
+}
+
+/// Leading integer of `s` as C `sscanf("%d")` reads it; `fallback` when there is none.
+pub fn scan_c_int(s: [u8], fallback: i64) -> i64 {
+    let i: u64 = 0
+    while i < s.len() && (s[i] == ' ' || (s[i] >= 9 && s[i] <= 13)) { i += 1 }
+    let negative = false
+    if i < s.len() && (s[i] == '-' || s[i] == '+') {
+        negative = s[i] == '-'
+        i += 1
+    }
+    let start = i
+    let n: i64 = 0
+    while i < s.len() && s[i] >= '0' && s[i] <= '9' && n < 1_000_000_000_000 {
+        n = n * 10 + (s[i] - '0').to_i64()
+        i += 1
+    }
+    if i == start { fallback } else if negative { 0 - n } else { n }
+}
+
+/// C `sscanf("%f")` for the plain decimals tag directories hold; 0 when unreadable.
+pub fn scan_c_float(s: [u8]) -> f64 {
+    let text = std.text.from_utf8_lossy(s)
+    std.num.parse_f64(text.trim()) catch { std.Malformed { .. } => 0.0 }
+}
+
+/// Split one line on tabs, ending fields at `\r` or `\n` as HOMER `split` does.
+pub fn split_tabs(line: [u8], mut cols: Vec<(u64, u64)>) {
+    cols.clear()
+    let start: u64 = 0
+    let end: Option<u64> = .None
+    for i in 0..line.len() {
+        let c = line[i]
+        if c == '\t' {
+            cols.push((start, end ?? i))
+            start = i + 1
+            end = .None
+        } else if (c == '\n' || c == '\r') && end.is_none() {
+            end = .Some(i)
+        }
+    }
+    cols.push((start, end ?? line.len()))
+}
+
+/// `ChrTags::readTagFile`: parse a tag file, re-sorting only when positions go backwards.
+pub fn read_tag_file(path: str, chrom: str) -> ChromTags needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = std.sys.Fs.read(path)?
+    let c = ChromTags { name: chrom.clone() }
+    let cols: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    let last_pos: i64 = -1_000_000_000
+    let sorted = true
+    let total: f64 = 0.0
+    while at < data.len() {
+        let end = std.bytes.find_byte(data, at, data.len(), '\n')
+        let line = data[at..end]
+        at = end + 1
+        split_tabs(line, mut cols)
+        if cols.len() < 5 { continue }
+        let pos = scan_c_int(line[cols[2].0..cols[2].1], 0)
+        let dir = scan_c_int(line[cols[3].0..cols[3].1], 0)
+        let value = scan_c_float(line[cols[4].0..cols[4].1]).to_f32()
+        let length = if cols.len() > 5 { scan_c_int(line[cols[5].0..cols[5].1], -1) } else { -1 }
+        c.size = std.num.max(c.size, pos)
+        if pos < last_pos { sorted = false }
+        last_pos = pos
+        total += value.to_f64()
+        c.tags.push(Tag { p: pos.to_i32(), len: length.to_i32(), v: value, d: dir.to_u8() })
+    }
+    c.total = total
+    if !sorted { merge_tags(mut c.tags) }
+    c
+}

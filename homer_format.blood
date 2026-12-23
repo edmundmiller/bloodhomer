@@ -1,0 +1,67 @@
+namespace bloodhomer
+
+// printf spellings HOMER's outputs use. No transcendental math is needed: HOMER's
+// `log` calls on this path only choose stderr messages.
+
+/// C `%.Nf`. x86-64 `0.0/0.0` has the sign bit set, so glibc prints it `-nan`.
+pub fn push_c_fixed(mut s: std.bytes.Bytes, x: f64, decimals: u8) requires decimals <= 18 {
+    if x.is_nan() {
+        s.push_str("-nan")
+    } else if x - x != 0.0 {
+        s.push_str(if x < 0.0 { "-inf" } else { "inf" })
+    } else {
+        let text = ""
+        std.text.push_f64_ties_even(mut text, x, decimals)
+        s.push_str(text)
+    }
+}
+
+/// C `%.2e` for finite values, rounding exact halves to even as glibc does.
+pub fn push_c_sci2(mut s: std.bytes.Bytes, x: f64) {
+    // 18 decimals hold every digit a tie test can need; round them ourselves.
+    let wide = std.text.fmt_f64_sci(x, 18)
+    let e = wide.find("e") ?? 0
+    let sign: u64 = if wide.starts_with("-") { 1 } else { 0 }
+    let lead = wide.byte(sign).to_u64() - 48
+    let kept = lead * 100 + (wide.byte(sign + 2).to_u64() - 48) * 10 + (wide.byte(sign + 3).to_u64() - 48)
+    let next = wide.byte(sign + 4) - 48
+    let rest_nonzero = false
+    for i in sign + 5..e {
+        if wide.byte(i) != '0' { rest_nonzero = true }
+    }
+    if next > 5 || (next == 5 && (rest_nonzero || kept % 2 == 1)) { kept += 1 }
+    let exponent = std.num.parse_i64(wide[e + 1..].clone()) ?? 0
+    if kept == 1000 {
+        kept = 100
+        exponent += 1
+    }
+    if sign == 1 { s.push_byte('-') }
+    s.push_u64(kept / 100)
+    s.push_byte('.')
+    s.push_u64(kept / 10 % 10)
+    s.push_u64(kept % 10)
+    s.push_byte('e')
+    s.push_byte(if exponent < 0 { '-' } else { '+' })
+    let magnitude = if exponent < 0 { (0 - exponent).to_u64() } else { exponent.to_u64() }
+    if magnitude < 10 { s.push_byte('0') }
+    s.push_u64(magnitude)
+}
+
+/// C `%.Nf` as an owned string, for HOMER's stderr messages.
+pub fn c_fixed(x: f64, decimals: u8) -> str requires decimals <= 18 {
+    let out = std.bytes.Bytes.new()
+    push_c_fixed(mut out, x, decimals)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// HOMER accepts this option but bloodhomer does not implement it: exit status 1,
+/// so a pipeline never mistakes it for success.
+pub fn unsupported_option(tool: str, option: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("!!! bloodhomer $tool does not support $option (only the nf-core/nascent GRO-seq path) !!!")
+    1
+}
+
+/// Write one whole output file.
+pub fn write_output(path: str, move out: std.bytes.Bytes) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))?
+}

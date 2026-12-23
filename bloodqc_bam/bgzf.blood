@@ -1,0 +1,137 @@
+// Copied verbatim from ~/src/seqera/bloodqc bloodqc/bam/bgzf.blood, bloodqc @ 16526480f150.
+// Do not edit here; only bam_adapter.blood may name bloodqc.* (see PORTMAP.md).
+namespace bloodqc
+
+priv const BGZF_READ: u64 = 8 * 1024 * 1024
+priv const BGZF_MAX: u64 = 65536
+priv const BGZF_GROUP: u64 = 16
+priv const BGZF_WINDOW_BYTES: u64 = 32 * 1024 * 1024
+
+// One worker owns its scratch and output across batches. Adjacent blocks share
+// an output allocation, so only records crossing group boundaries need copying.
+priv struct BgzfLane {
+    priv scratch: std.compress.deflate.InflateScratch
+    priv out: Vec<u8>
+    priv start: u64 = 0
+    priv end: u64 = 0
+    priv error_at: Option<u64> = .None
+}
+
+priv fn inflate_group(mut lane: BgzfLane, input: [u8]) {
+    lane.out.clear()
+    let pos = lane.start
+    while pos < lane.end {
+        lane.error_at = .Some(pos)
+        let end = pos + std.bytes.load_u16_le(input, pos + 16).to_u64() + 1
+        let size = std.bytes.load_u32_le(input, end - 4).to_u64()
+        if size > BGZF_MAX { return }
+        let payload = input[pos + 18..end - 8]
+        let opts = std.compress.deflate.Options { max_out: BGZF_MAX, size_hint: size }
+        let start = lane.out.len()
+        let .Ok(result) = try std.compress.deflate.inflate_consumed_with_scratch_into(
+            payload, opts, 32768, mut lane.scratch, mut lane.out,
+        ) else { return }
+        if result.written != size || result.consumed != payload.len() ||
+            std.hash.crc32(lane.out[start..]) != std.bytes.load_u32_le(input, end - 8) {
+            return
+        }
+        pos = end
+    }
+    lane.error_at = .None
+}
+
+// Frame at most one group per worker. Never hand a partial block to inflate.
+priv fn frame_bgzf(mut lanes: [BgzfLane], input: [u8], offset: u64, blocks: u64)
+    -> (u64, u64) fails { BamError } {
+    let pos: u64 = 0
+    let used: u64 = 0
+    for lane in mut lanes {
+        lane.start = pos
+        for _ in 0..blocks {
+            if input.len() - pos < 18 { break }
+            let size = std.bytes.load_u16_le(input, pos + 16).to_u64() + 1
+            if std.bytes.load_u32_le(input, pos) != 0x04088b1f ||
+                std.bytes.load_u16_le(input, pos + 10) != 6 ||
+                std.bytes.load_u32_le(input, pos + 12) != 0x00024342 || size < 28 {
+                fail BamError { message: "Invalid BGZF header at compressed byte ${offset + pos}" }
+            }
+            if size > input.len() - pos { break }
+            pos += size
+        }
+        if lane.start == pos { break }
+        lane.end = pos
+        used += 1
+    }
+    (pos, used)
+}
+
+priv struct BgzfReader {
+    priv lanes: Vec<BgzfLane> = []
+    priv input: std.bytes.Bytes
+    priv offset: u64 = 0
+    priv pos: u64 = 0
+    priv batch_start: u64 = 0
+    priv blocks: u64
+}
+
+priv fn new_bgzf_reader(threads: u64, blocks: u64) -> BgzfReader fails { BamError } {
+    if threads < 1 || threads > 64 { fail BamError { message: "Expected 1-64 BGZF threads" } }
+    if blocks < 1 || blocks > 64 { fail BamError { message: "Expected 1-64 BGZF blocks per tile" } }
+    let bounded_blocks = std.num.min(blocks, BGZF_WINDOW_BYTES / (BGZF_MAX * threads))
+    let reader = BgzfReader { blocks: bounded_blocks,
+        input: std.bytes.Bytes.with_capacity(BGZF_READ + BGZF_MAX) }
+    for _ in 0..threads {
+        reader.lanes.push(BgzfLane {
+            scratch: std.compress.deflate.InflateScratch.new(),
+            out: Vec.with_capacity<u8>(bounded_blocks * BGZF_MAX),
+        })
+    }
+    reader
+}
+
+// Returns consecutive compressed groups (zero at EOF). Compact only on refill.
+priv fn prepare_bgzf_window(mut r: BgzfReader, fd: std.os.Fd, slots: u64) -> u64
+    needs { std.sys.Fs } fails { BamError, std.sys.IoError } {
+    loop {
+        r.batch_start = r.pos
+        let (n, used) = frame_bgzf(mut r.lanes[..slots], r.input.view_of()[r.pos..], r.offset + r.pos, r.blocks)?
+        if used != 0 {
+            r.pos += n
+            return used
+        }
+        r.input.consume(r.pos)
+        r.offset += r.pos
+        r.pos = 0
+        if std.sys.Fs.read_some_max(fd, mut r.input, BGZF_READ)? == 0 {
+            if !r.input.is_empty() {
+                fail BamError { message: "Truncated BGZF block at compressed byte ${r.offset}" }
+            }
+            return 0
+        }
+    }
+}
+
+priv fn check_bgzf_batch(r: BgzfReader, used: u64) fails { BamError } {
+    for lane in r.lanes[..used] {
+        if lane.error_at is .Some(at) {
+            fail BamError { message: "Invalid BGZF payload, size or CRC at compressed byte ${r.offset + r.batch_start + at}" }
+        }
+    }
+}
+
+priv fn read_bgzf_batch(mut r: BgzfReader, fd: std.os.Fd, isolated: bool) -> u64
+    needs { std.sys.Fs, std.tasks.Tasks } fails { BamError, std.sys.IoError } {
+    let slots = if isolated { 1u64 } else { r.lanes.len() }
+    let used = prepare_bgzf_window(mut r, fd, slots)?
+    if used == 0 { return 0 }
+    let input = r.input.view_of()[r.batch_start..r.pos]
+    if used == 1 {
+        inflate_group(mut r.lanes[0], input)
+    } else {
+        std.tasks.par_for_chunks_mut(mut r.lanes[..used], 1) { _, mut group =>
+            inflate_group(mut group[0], input)
+        }
+    }
+    check_bgzf_batch(r, used)?
+    used
+}

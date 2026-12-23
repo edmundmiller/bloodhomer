@@ -1,0 +1,302 @@
+namespace bloodhomer
+
+// `TagLibrary::checkTagSeqBias` and `NucleotideFreq`: tagFreq*.txt and *GCcontent.txt.
+
+priv const FREQ_START: i64 = -50
+priv const FREQ_END: i64 = 50
+
+// A=0 C=1 G=2 T=3, anything else 4.
+priv fn base_code(c: u8) -> u8 {
+    if c == 'A' || c == 'a' { 0 }
+    else if c == 'C' || c == 'c' { 1 }
+    else if c == 'G' || c == 'g' { 2 }
+    else if c == 'T' || c == 't' { 3 }
+    else { 4 }
+}
+
+/// Per-offset base and dinucleotide counts plus a GC-content histogram. Unknown
+/// bases get their own column, ignored on output. Every weight is a multiple of
+/// one half, so sums are exact however reads are grouped.
+pub struct NucleotideFreq {
+    pub length: u64
+    pub gc_inc: f64
+    /// `length` rows of 5.
+    pub freq: Vec<f64>
+    /// `length` rows of 5 x 5.
+    pub difreq: Vec<f64>
+    pub gc_dist: Vec<f64>
+}
+
+pub fn new_nucleotide_freq(length: u64, gc_length: u64) -> NucleotideFreq {
+    let inc = 1.0 / (if gc_length <= 1 { length } else { gc_length }).to_f64()
+    // HOMER sizes the histogram by accumulating the increment, rounding included.
+    let bins: u64 = 0
+    let sum: f64 = 0.0
+    loop {
+        sum += inc
+        if sum >= 1.0 { break }
+        bins += 1
+    }
+    NucleotideFreq {
+        length, gc_inc: inc,
+        freq: [0.0 for _ in 0..length * 5],
+        difreq: [0.0 for _ in 0..length * 25],
+        gc_dist: [0.0 for _ in 0..bins + 2],
+    }
+}
+
+/// `addSequence` for `count` tags sharing one oriented fragment: `codes` are its
+/// base codes and `weight` their summed tag values. GC is over `gc_start..=gc_end`.
+pub fn NucleotideFreq.add_fragment(mut f: NucleotideFreq, codes: [u8], weight: f64, count: f64,
+    mut unique: NucleotideFreq, gc_start: u64, gc_end: u64) {
+    let n = codes.len()
+    let current = std.num.min(n, f.length)
+    let paired = std.num.min(current, n - 1)
+    for i in 0..current {
+        let at = i * 5 + codes[i].to_u64()
+        f.freq[at] += weight
+        unique.freq[at] += count
+    }
+    for i in 0..paired {
+        let at = i * 25 + codes[i].to_u64() * 5 + codes[i + 1].to_u64()
+        f.difreq[at] += weight
+        unique.difreq[at] += count
+    }
+    let total: u32 = 0
+    let gc: u32 = 0
+    for i in gc_start..std.num.min(gc_end + 1, n) {
+        let a = codes[i]
+        total += if a < 4 { 1 } else { 0 }
+        gc += if a == 1 || a == 2 { 1 } else { 0 }
+    }
+    if total > 0 {
+        let bin = (gc.to_f64() / total.to_f64() / f.gc_inc + 0.01).floor().to_u64()
+        f.gc_dist[bin] += weight
+        unique.gc_dist[bin] += count
+    }
+}
+
+/// `addChr`: the genome's GC histogram, and HOMER's running base totals at every offset.
+pub fn NucleotideFreq.add_chrom(mut f: NucleotideFreq, seq: [u8], gc_length: u64) {
+    let n = seq.len()
+    let counts: [u64; 5] = [0, 0, 0, 0, 0]
+    let gc: i64 = 0
+    let total: i64 = 0
+    for i in 0..std.num.min(gc_length, n) {
+        let a = base_code(seq[i])
+        counts[a.to_u64()] += 1
+        if a < 4 {
+            if a == 1 || a == 2 { gc += 1 }
+            total += 1
+        }
+    }
+    if n > gc_length {
+        for i in 1..=n - gc_length {
+            if total > 0 {
+                let bin = (gc.to_f64() / total.to_f64() / f.gc_inc + 0.01).floor().to_u64()
+                f.gc_dist[bin] += 1.0
+            }
+            let leaving = base_code(seq[i - 1])
+            let entering = base_code(seq[i + gc_length - 1])
+            if leaving < 4 {
+                if leaving == 1 || leaving == 2 { gc -= 1 }
+                total -= 1
+            }
+            counts[entering.to_u64()] += 1
+            if entering < 4 {
+                if entering == 1 || entering == 2 { gc += 1 }
+                total += 1
+            }
+        }
+    }
+    for i in 0..f.length {
+        for j in 0..4u64 { f.freq[i * 5 + j] += counts[j].to_f64() }
+    }
+}
+
+priv fn push_ratio(mut out: std.bytes.Bytes, value: f64, total: f64) {
+    out.push_byte('\t')
+    if total < 0.001 {
+        out.push_str("0.0")
+    } else {
+        push_c_fixed(mut out, value / total, 6)
+    }
+}
+
+/// `tagFreq.txt` layout.
+pub fn NucleotideFreq.table(f: NucleotideFreq, offset: i64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("Offset\tA\tC\tG\tT\tA/T\tC/G\tA/G\tC/T\tAA\tAC\tAG\tAT\tCA\tCC\tCG\tCT\tGA\tGC\tGG\tGT\tTA\tTC\tTG\tTT\tN\tNN\n")
+    for i in 0..f.length {
+        out.push_i64(i.to_i64() + offset)
+        let mono = f.freq[i * 5..i * 5 + 4]
+        let total = mono[0] + mono[1] + mono[2] + mono[3]
+        for j in 0..4u64 { push_ratio(mut out, mono[j], total) }
+        let d: Vec<f64> = [f.difreq[i * 25 + j / 4 * 5 + j % 4] for j in 0..16u64]
+        let n: f64 = 0.0
+        for j in 0..16u64 { n += d[j] }
+        push_ratio(mut out, d[0] + d[3] + d[12] + d[15], n)
+        push_ratio(mut out, d[5] + d[6] + d[9] + d[10], n)
+        push_ratio(mut out, d[0] + d[2] + d[8] + d[10], n)
+        push_ratio(mut out, d[5] + d[7] + d[13] + d[15], n)
+        for j in 0..16u64 { push_ratio(mut out, d[j], n) }
+        out.push_byte('\t')
+        push_c_fixed(mut out, total, 1)
+        out.push_byte('\t')
+        push_c_fixed(mut out, n, 1)
+        out.push_byte('\n')
+    }
+    out
+}
+
+/// `*GCcontent.txt` and the average GC fraction.
+pub fn NucleotideFreq.gc_table(f: NucleotideFreq) -> (std.bytes.Bytes, f64) {
+    let total: f64 = 0.0
+    let sum: f64 = 0.0
+    for i in 0..f.gc_dist.len() {
+        total += f.gc_dist[i]
+        sum += f.gc_inc * i.to_f64() * f.gc_dist[i]
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("GC%\tTotal\tNormalized Fraction(PDF)\n")
+    for i in 0..f.gc_dist.len() {
+        push_c_fixed(mut out, f.gc_inc * i.to_f64(), 3)
+        out.push_byte('\t')
+        push_c_fixed(mut out, f.gc_dist[i], 1)
+        out.push_byte('\t')
+        push_c_fixed(mut out, f.gc_dist[i] / total / f.gc_inc, 6)
+        out.push_byte('\n')
+    }
+    (move out, if total > 0.0 { sum / total } else { 0.0 })
+}
+
+/// `getSequence`: base codes of 1-based inclusive `start..end` on the read's strand,
+/// empty when it runs off either end of the chromosome.
+pub fn homer_fragment(codes: [u8], start: i64, end: i64, reverse: bool, mut out: Vec<u8>) {
+    out.clear()
+    if start < 1 || end >= codes.len().to_i64() || end < start { return }
+    let slice = codes[(start - 1).to_u64()..end.to_u64()]
+    if !reverse {
+        for c in slice { out.push(c) }
+        return
+    }
+    let complement: [u8; 5] = [3, 2, 1, 0, 4]
+    for i in 0..slice.len() { out.push(complement[slice[slice.len() - 1 - i].to_u64()]) }
+}
+
+// One task's share of the tag-weighted and per-position tables.
+priv struct FragmentTally { weighted: NucleotideFreq, unique: NucleotideFreq }
+
+priv fn FragmentTally.add_tags(mut t: FragmentTally, codes: [u8], tags: [Tag], fragment: i64) {
+    let fragment_codes: Vec<u8> = Vec.with_capacity<u8>(t.weighted.length + 1)
+    let gc_start = (0 - FREQ_START).to_u64()
+    let gc_end = gc_start + fragment.to_u64()
+    let i: u64 = 0
+    while i < tags.len() {
+        // Tags at one position and strand (any length) share their fragment.
+        let first = tags[i]
+        let weight: f64 = 0.0
+        let count: u64 = 0
+        while i < tags.len() && tags[i].p == first.p && tags[i].d == first.d {
+            weight += tags[i].v.to_f64()
+            count += 1
+            i += 1
+        }
+        let p = first.p.to_i64()
+        if first.d == 0 {
+            homer_fragment(codes, p + FREQ_START, p + fragment + FREQ_END, false, mut fragment_codes)
+        } else {
+            homer_fragment(codes, p - fragment - FREQ_END, p - FREQ_START, true, mut fragment_codes)
+        }
+        if fragment_codes.len() > 0 {
+            t.weighted.add_fragment(fragment_codes.view_of(), weight, count.to_f64(), mut t.unique, gc_start, gc_end)
+        }
+    }
+}
+
+// Counts are sums of halves, so adding partial tables is exact in any order.
+priv fn NucleotideFreq.add(mut f: NucleotideFreq, part: NucleotideFreq) {
+    for i in 0..f.freq.len() { f.freq[i] += part.freq[i] }
+    for i in 0..f.difreq.len() { f.difreq[i] += part.difreq[i] }
+    for i in 0..f.gc_dist.len() { f.gc_dist[i] += part.gc_dist[i] }
+}
+
+/// Where `-checkGC` reads sequence from.
+pub enum GenomeSource {
+    Fasta(str)
+    /// A path that does not exist: no chromosome has sequence.
+    Missing(str)
+}
+
+/// Write the four `-checkGC` files and record the average tag GC content.
+pub fn check_gc_bias(dir: str, genome: GenomeSource, chroms: [ChromTags], order: [u64], mut stats: TagStats)
+    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    std.sys.Stdio.eprintln("\t\tCurrent Fragment length estimate: ${stats.fragment_length}")
+    if stats.fragment_length < 1 {
+        std.sys.Stdio.eprintln("\t\tSomething is wrong - this is too short setting to 41")
+        stats.fragment_length = 41
+    }
+    std.sys.Stdio.eprintln("\tChecking Tag/Fragment sequence for bias...")
+    let fragment = stats.fragment_length
+    let length = (FREQ_END + fragment - FREQ_START).to_u64()
+    let weighted = new_nucleotide_freq(length, fragment.to_u64())
+    let control = new_nucleotide_freq(length, fragment.to_u64())
+    let unique = new_nucleotide_freq(length, fragment.to_u64())
+    let wanted: Set<str> = []
+    for c in order { wanted.insert(chroms[c].name.clone()) }
+    let sequences: Map<str, Vec<u8>> = match genome {
+        GenomeSource.Fasta(path) => read_genome_fasta(path, wanted)?,
+        GenomeSource.Missing(_) => [],
+    }
+    let gc_start = (0 - FREQ_START).to_u64()
+    let gc_end = gc_start + fragment.to_u64()
+    let announced = false
+    for c in order {
+        std.sys.Stdio.eprintln("\t\t${chroms[c].name}")
+        match genome {
+            GenomeSource.Fasta(_) => if !announced {
+                std.sys.Stdio.eprintln("\tReading whole genome at once...")
+                announced = true
+            },
+            GenomeSource.Missing(path) => std.sys.Stdio.eprintln(
+                "Couldn't open a sequence file for \"${chroms[c].name}\" ($path/genome.fa.masked)"),
+        }
+        let .Some(seq) = sequences.get_view(chroms[c].name.clone()) else { continue }
+        let codes: Vec<u8> = [base_code(b) for b in seq.view_of()]
+        let tags = chroms[c].tags.view_of()
+        // Split the tags into runs that never cut a position, one per task.
+        let workers = std.num.max(std.tasks.Tasks.width(), 1) * 4
+        let step = std.num.max(tags.len() / workers, 1)
+        let bounds: Vec<(u64, u64)> = []
+        let from: u64 = 0
+        while from < tags.len() {
+            let to = std.num.min(from + step, tags.len())
+            while to < tags.len() && tags[to].p == tags[to - 1].p { to += 1 }
+            bounds.push((from, to))
+            from = to
+        }
+        let codes_view = codes.view_of()
+        let parts = std.tasks.par_map(bounds.view_of()) { range =>
+            let part = FragmentTally {
+                weighted: new_nucleotide_freq(length, fragment.to_u64()),
+                unique: new_nucleotide_freq(length, fragment.to_u64()),
+            }
+            part.add_tags(codes_view, tags[range.0..range.1], fragment)
+            part
+        }
+        for part in parts {
+            weighted.add(part.weighted)
+            unique.add(part.unique)
+        }
+        control.add_chrom(seq.view_of(), gc_end - gc_start + 1)
+    }
+    write_output("$dir/tagFreq.txt", weighted.table(FREQ_START))?
+    write_output("$dir/tagFreqUniq.txt", unique.table(FREQ_START))?
+    let (tag_gc, average) = weighted.gc_table()
+    write_output("$dir/tagGCcontent.txt", move tag_gc)?
+    let (genome_gc, expected) = control.gc_table()
+    std.sys.Stdio.eprintln("\tAvg Fragment GC% = ${c_fixed(average * 100.0, 2)}%")
+    std.sys.Stdio.eprintln("\tAvg Expected GC% = ${c_fixed(expected * 100.0, 2)}%")
+    write_output("$dir/genomeGCcontent.txt", move genome_gc)?
+    stats.gc_average = average
+}

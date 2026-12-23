@@ -1,0 +1,251 @@
+namespace bloodhomer
+
+// `TagLibrary::autoCorrelateTags`: strand autocorrelation and the fragment/peak estimates.
+
+priv const AUTO_WINDOW: u64 = 4000
+priv const AUTO_HALF: i64 = 2000
+priv const PAIR_LIMIT: u64 = 1_000_000_000
+
+// HOMER counts every ordered pair of tags (by sort order) within 2 kb, so tags
+// sharing a position can be counted together.
+@derive(Copy)
+priv struct AutoPosition { p: i64, plus: u64, minus: u64 }
+
+priv fn auto_positions(tags: [Tag]) -> Vec<AutoPosition> {
+    let positions: Vec<AutoPosition> = []
+    for t in tags {
+        let p = t.p.to_i64()
+        if positions.len() == 0 || positions[positions.len() - 1].p != p {
+            positions.push(AutoPosition { p, plus: 0, minus: 0 })
+        }
+        let last = positions.len() - 1
+        if t.d == 0 { positions[last].plus += 1 } else { positions[last].minus += 1 }
+    }
+    positions
+}
+
+priv fn pairs_within(n: u64) -> u64 { if n < 2 { 0 } else { n * (n - 1) / 2 } }
+
+// HOMER stops after the first tag that takes the pair total past 1e9: replay the
+// group that crosses it one tag at a time.
+priv fn autocorrelate_last_group(tags: [Tag], first: u64, mut same: [u64], mut diff: [u64], mut total: u64) {
+    for i in first..tags.len() {
+        let a = tags[i]
+        for j in i + 1..tags.len() {
+            let b = tags[j]
+            let d = (b.p - a.p).to_i64()
+            if d > AUTO_HALF { break }
+            let at = if a.d == 0 { (AUTO_HALF + d).to_u64() } else { (AUTO_HALF - d).to_u64() }
+            if a.d == b.d { same[at] += 1 } else { diff[at] += 1 }
+            total += 1
+        }
+        if total > PAIR_LIMIT { break }
+    }
+}
+
+// Pair counts for the groups `range` of one chromosome, as two 4001-bin curves.
+priv fn count_position_pairs(positions: [AutoPosition], from: u64, to: u64) -> (Vec<u64>, Vec<u64>) {
+    let same: Vec<u64> = [0 for _ in 0..AUTO_WINDOW + 1]
+    let diff: Vec<u64> = [0 for _ in 0..AUTO_WINDOW + 1]
+    let n = positions.len()
+    let middle = AUTO_HALF.to_u64()
+    for g in from..to {
+        let a = positions[g]
+        same[middle] += pairs_within(a.plus) + pairs_within(a.minus)
+        diff[middle] += a.plus * a.minus
+        let h = g + 1
+        while h < n && positions[h].p - a.p <= AUTO_HALF {
+            let b = positions[h]
+            let d = (b.p - a.p).to_u64()
+            same[middle + d] += a.plus * b.plus
+            same[middle - d] += a.minus * b.minus
+            diff[middle + d] += a.plus * b.minus
+            diff[middle - d] += a.minus * b.plus
+            h += 1
+        }
+    }
+    (same, diff)
+}
+
+priv fn autocorrelate_chrom(tags: [Tag], mut same: [u64], mut diff: [u64], mut total: u64)
+    needs { std.tasks.Tasks } {
+    let positions = auto_positions(tags)
+    let n = positions.len()
+    // Find the group, if any, that takes HOMER past its pair limit.
+    let cut = n
+    let first_tag: u64 = 0
+    let end: u64 = 0
+    let window: u64 = 0
+    for g in 0..n {
+        let a = positions[g]
+        let here = a.plus + a.minus
+        if end <= g {
+            end = g + 1
+            window = here
+        }
+        while end < n && positions[end].p - a.p <= AUTO_HALF {
+            window += positions[end].plus + positions[end].minus
+            end += 1
+        }
+        let pairs = pairs_within(here) + here * (window - here)
+        if total + pairs > PAIR_LIMIT {
+            cut = g
+            break
+        }
+        total += pairs
+        first_tag += here
+        window -= here
+    }
+    let workers = std.num.max(std.tasks.Tasks.width(), 1) * 8
+    let step = std.num.max(cut / workers, 1)
+    let starts: Vec<u64> = [i * step for i in 0..(cut + step - 1) / step]
+    let view = positions.view_of()
+    let parts = std.tasks.par_map(starts.view_of()) { from =>
+        count_position_pairs(view, from, std.num.min(from + step, cut))
+    }
+    for part in parts {
+        for i in 0..same.len() {
+            same[i] += part.0[i]
+            diff[i] += part.1[i]
+        }
+    }
+    if cut < n { autocorrelate_last_group(tags, first_tag, mut same, mut diff, mut total) }
+}
+
+/// `tagAutocorrelation.txt`; sets the fragment length and peak size estimates.
+pub fn tag_autocorrelation(chroms: [ChromTags], order: [u64], mut stats: TagStats) -> std.bytes.Bytes
+    needs { std.sys.Stdio, std.tasks.Tasks } {
+    let same_count: Vec<u64> = [0 for _ in 0..AUTO_WINDOW + 1]
+    let diff_count: Vec<u64> = [0 for _ in 0..AUTO_WINDOW + 1]
+    let total: u64 = 0
+    for c in order {
+        autocorrelate_chrom(chroms[c].tags.view_of(), mut same_count, mut diff_count, mut total)
+        if total > PAIR_LIMIT { break }
+    }
+    let same: Vec<f64> = [n.to_f64() for n in same_count]
+    let diff: Vec<f64> = [n.to_f64() for n in diff_count]
+
+    let min_frag: i64 = 40
+    if stats.average_tag_length > 0.0 { min_frag = stats.average_tag_length.to_i64() + 3 }
+    let smoothed: Vec<f64> = [0.0 for _ in 0..AUTO_WINDOW]
+    let back: f64 = 0.0
+    let maximum: f64 = 0.0
+    let last_estimate: i64 = 0
+    let bottom = false
+    let fragment: i64 = 0
+    let peak: i64 = 0
+    for i in 0..AUTO_WINDOW {
+        let offset = i.to_i64() - AUTO_HALF
+        let sum: f64 = 0.0
+        let n: f64 = 0.0
+        for k in 0..14u64 {
+            if i + k < 7 { continue }
+            if i + k - 7 >= AUTO_WINDOW { break }
+            sum += diff[i + k - 7]
+            n += 1.0
+        }
+        if n > 0.5 { sum /= n }
+        smoothed[i] = sum
+        if offset == -9 { back = smoothed[i] }
+        if offset > min_frag {
+            if smoothed[i] > maximum && bottom {
+                fragment = offset
+                maximum = smoothed[i]
+            } else if !bottom {
+                if smoothed[i] > smoothed[i - 1] { bottom = true }
+            }
+            if smoothed[i] < back && last_estimate != fragment {
+                peak = offset - fragment
+                last_estimate = fragment
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("\tFragment Length Estimate: $fragment")
+    if fragment <= min_frag {
+        std.sys.Stdio.eprintln("\t\t!!! No reliable estimate for fragment length")
+        std.sys.Stdio.eprintln("\t\t!!! PLEASE SET MANUALLY (currently set to 150, edit tagInfo.txt to change)")
+        fragment = 150
+    }
+    std.sys.Stdio.eprintln("\tPeak Width Estimate: $peak")
+    if peak < fragment {
+        peak = fragment
+        std.sys.Stdio.eprintln("\t\t!!! No reliable estimate for peak size")
+        std.sys.Stdio.eprintln("\t\tSetting Peak width estimate to be equal to fragment length estimate")
+    }
+
+    let pos_back: f64 = 0.0
+    let neg_back: f64 = 0.0
+    let back_n: f64 = 0.0
+    let pos_signal: f64 = 0.0
+    let neg_signal: f64 = 0.0
+    let signal_n: f64 = 0.0
+    for i in 0..AUTO_WINDOW {
+        let offset = i.to_i64() - AUTO_HALF
+        if offset < 0 - fragment || offset > fragment * 2 {
+            pos_back += same[i]
+            neg_back += diff[i]
+            back_n += 1.0
+        } else {
+            pos_signal += same[i]
+            neg_signal += diff[i]
+            signal_n += 1.0
+        }
+    }
+    if signal_n > 0.0 {
+        pos_signal /= signal_n
+        neg_signal /= signal_n
+    }
+    if back_n > 0.0 {
+        pos_back /= back_n
+        neg_back /= back_n
+    }
+    let pos_enrichment: f64 = if pos_back > 0.0 { pos_signal / pos_back } else { 1.0 }
+    let neg_enrichment: f64 = if neg_back > 0.0 { neg_signal / neg_back } else { 1.0 }
+    let same_to_diff: f64 = if neg_signal > 0.0 { pos_signal / neg_signal } else { 1.0 }
+    std.sys.Stdio.eprintln("\tAutocorrelation quality control metrics:")
+    std.sys.Stdio.eprintln("\t\tSame strand fold enrichment: ${c_fixed(pos_enrichment, 1)}")
+    std.sys.Stdio.eprintln("\t\tDiff strand fold enrichment: ${c_fixed(neg_enrichment, 1)}")
+    std.sys.Stdio.eprintln("\t\tSame / Diff fold enrichment: ${c_fixed(same_to_diff, 1)}\n")
+    // HOMER calls a sample strand-specific RNA when same-strand signal dominates.
+    if same_to_diff > 8.0 {
+        std.sys.Stdio.eprintln("\t\tGuessing sample is strand specific RNA-Seq")
+        std.sys.Stdio.eprintln("\t\tSetting fragment length estimate to 75, edit tagInfo.txt to change")
+        fragment = 75
+        peak = 75
+    } else if pos_enrichment > 1.5 || neg_enrichment > 1.5 {
+        // `fabs(log(pos / neg)) > 0.5`, as bounds on the ratio itself.
+        let ratio = pos_enrichment / neg_enrichment
+        if neg_enrichment <= 0.01 || ratio > 1.6487212707001282 || ratio < 0.6065306597126334 {
+            std.sys.Stdio.eprintln("\t\tGuessing sample is ChIP-Seq - uneven enrichment between same strand and")
+            std.sys.Stdio.eprintln("\t\tdifferent strands - may have problems such as clonal amplification.")
+            if fragment > 400 {
+                std.sys.Stdio.eprintln("\t\tMay be strand-unspecific RNA-Seq (i.e. fragmented cDNA lib).  If so,")
+                std.sys.Stdio.eprintln("\t\tmanually set the fragment length estimate in tagInfo.txt")
+            }
+        } else {
+            std.sys.Stdio.eprintln("\t\tGuessing sample is ChIP-Seq or unstranded RNA-Seq - autocorrelation looks good.")
+        }
+    } else {
+        std.sys.Stdio.eprintln("\t\tGuessing sample is ChIP-Seq - may have low enrichment with lots of background")
+    }
+    std.sys.Stdio.eprintln("")
+    stats.fragment_length = fragment
+    stats.peak_size = peak
+
+    let out = std.bytes.Bytes.with_capacity(AUTO_WINDOW * 20)
+    out.push_str("Distance in bp(Fragment Length Estimate: ")
+    out.push_i64(fragment)
+    out.push_str(")(Peak Width Estimate: ")
+    out.push_i64(peak)
+    out.push_str(")\tSame Strand (+ for Watson strand, - for Crick)\tOpposite Strand\n")
+    for i in 0..AUTO_WINDOW {
+        out.push_i64(i.to_i64() - AUTO_HALF)
+        out.push_byte('\t')
+        // Both curves are whole counts.
+        out.push_u64(same[i].to_u64())
+        out.push_str(".0\t")
+        out.push_u64(diff[i].to_u64())
+        out.push_str(".0\n")
+    }
+    out
+}

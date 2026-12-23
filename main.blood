@@ -1,0 +1,66 @@
+namespace bloodhomer
+
+// One binary for the four HOMER programs nf-core/nascent runs, dispatched on the
+// name it was invoked by or on its first argument.
+
+priv const USAGE: str = "Usage: bloodhomer makeTagDirectory|makeUCSCfile|findPeaks|pos2bed ... (HOMER 4.11 GRO-seq subset)"
+
+/// HOMER program name for a subcommand or an `argv[0]` basename.
+pub fn homer_tool_name(word: str) -> Option<str> {
+    if word == "makeTagDirectory" || word == "makeUCSCfile" || word == "findPeaks" {
+        .Some(word.clone())
+    } else if word == "pos2bed.pl" || word == "pos2bed" {
+        .Some("pos2bed.pl")
+    } else {
+        .None
+    }
+}
+
+priv fn run_homer_tool(tool: str, args: [str], cmd: str) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } {
+    try {
+        if tool == "makeTagDirectory" { make_tag_directory(args, cmd)? }
+        else { std.sys.Stdio.eprintln("!!! $tool is not ported yet !!!"); 1 }
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("!!! $tool failed: $path: ${kind.message()} !!!")
+            1
+        },
+        BamInputError { message } => {
+            std.sys.Stdio.eprintln("!!! $tool failed: $message !!!")
+            1
+        },
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let args = std.os.args()
+    let invoked = ""
+    if std.os.argv0_bytes() is .Some(raw) { invoked = std.text.from_utf8_lossy(raw.view_of()) }
+    let base: u64 = 0
+    for i in 0..invoked.len() {
+        if invoked.byte(i) == '/' { base = i + 1 }
+    }
+    let tool = ""
+    let first: u64 = 0
+    // HOMER records `argv[0] args...`; keep the word it would have seen.
+    let cmd = ""
+    if homer_tool_name(invoked[base..].clone()) is .Some(name) {
+        tool = name
+        cmd = invoked.clone()
+    } else {
+        let name = if args.len() > 0 { homer_tool_name(args[0].clone()) } else { Option<str>.None }
+        let .Some(found) = name else {
+            std.sys.Stdio.eprintln(USAGE)
+            return 1
+        }
+        tool = found
+        cmd = args[0].clone()
+        first = 1
+    }
+    for a in args[first..] {
+        cmd.push(" ")
+        cmd.push(a)
+    }
+    provide { std.tasks.PoolTasks } { run_homer_tool(tool, args[first..], cmd) }
+}

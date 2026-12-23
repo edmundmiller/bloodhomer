@@ -1,0 +1,133 @@
+namespace bloodhomer
+
+// The only file that names `bloodqc.*`: BAM decoding, plus what HOMER's `samtools view -h`
+// and SAM parser keep from each record (`TagLibrary::readAlignment`: FORMAT_SAM,
+// MODE_UNIQUE, -mapq 10). Switching to a standalone BAM package is a change here.
+
+/// A BAM that cannot be read.
+@derive(Show)
+pub struct BamInputError { pub message: str }
+
+/// Parsed tags per chromosome name, plus what HOMER needs when it rejects the run.
+pub struct TagParse {
+    pub chroms: Vec<ChromTags>
+    priv by_name: Map<str, u64>
+    /// Sum of weights so far.
+    pub total: f64
+    /// Raw `name\tchr...` lines per chromosome, kept only while `total < 1`: HOMER
+    /// leaves them on disk when it gives up for lack of reads.
+    pub raw: Vec<std.bytes.Bytes>
+}
+
+pub fn new_tag_parse() -> TagParse {
+    TagParse { chroms: [], by_name: [], total: 0.0, raw: [] }
+}
+
+/// HOMER `getRightCoordFromCIGAR` with soft clips extending the read, one operation
+/// at a time. `X` counts as a gap, unlike `M` and `=`.
+@derive(Copy)
+pub struct HomerCigar {
+    total: i64 = 0
+    first_start: i64 = -1
+    first_end: i64 = -1
+    last_start: i64 = -1
+    last_end: i64 = -1
+    first_active: bool = false
+    last_active: bool = false
+}
+
+pub fn HomerCigar.push(mut c: HomerCigar, op: u8, length: u64) {
+    let n = length.to_i64()
+    if op == 'M' || op == '=' {
+        if c.first_start < 0 {
+            c.first_start = c.total
+            c.first_active = true
+        }
+        if c.first_active { c.first_end = c.total + n }
+        if !c.last_active {
+            c.last_start = c.total
+            c.last_active = true
+        }
+        c.last_end = c.total + n
+        c.total += n
+    } else if op == 'D' || op == 'N' || op == 'X' || op == 'H' || op == 'P' {
+        c.total += n
+        c.first_active = false
+        c.last_active = false
+    } else if op == 'I' || op == 'S' {
+        c.total -= n
+    }
+}
+
+/// Offset from the alignment start to the read's 5' end, and the aligned length.
+pub fn HomerCigar.five_prime(c: HomerCigar, reverse: bool) -> (i64, i64) {
+    if reverse { (c.last_end - 1, c.last_end - c.last_start) } else { (c.first_start, c.first_end - c.first_start) }
+}
+
+priv fn homer_record_tag(r: bloodqc.BamRecord) -> Option<Tag> {
+    // Unplaced, unmapped, secondary, position 0, no CIGAR or MAPQ < 10.
+    if r.tid < 0 || r.flags & 0x104 != 0 || r.pos < 0 || r.cigar.len() == 0 || r.mapq < 10 { return .None }
+    let cigar = HomerCigar {}
+    for i in 0..r.cigar.len() {
+        let op = r.cigar.op(i)
+        cigar.push(op.code, op.length)
+    }
+    let reverse = r.flags & 0x10 != 0
+    let (offset, length) = cigar.five_prime(reverse)
+    let pos = std.num.max(r.pos + 1 + offset, 1)
+    let weight: f32 = if r.flags & 0x1 != 0 { 0.5 } else { 1.0 }
+    .Some(Tag { p: pos.to_i32(), len: length.to_i32(), v: weight, d: if reverse { 1 } else { 0 } })
+}
+
+priv fn add_record(mut out: TagParse, mut slots: Vec<u64>, refs: Vec<bloodqc.BamReference>, r: bloodqc.BamRecord) {
+    let .Some(tag) = homer_record_tag(r) else { return }
+    let tid = r.tid.to_u32().to_u64()
+    let slot = slots[tid]
+    if slot == std.u64.MAX {
+        let name = refs[tid].name.clone()
+        slot = out.by_name.lookup(name.clone()) ?? std.u64.MAX
+        if slot == std.u64.MAX {
+            slot = out.chroms.len()
+            out.by_name.insert(name.clone(), slot)
+            out.chroms.push(ChromTags { name })
+            out.raw.push(std.bytes.Bytes.new())
+        }
+        slots[tid] = slot
+    }
+    if out.total < 1.0 {
+        push_tag_line(mut out.raw[slot], r.qname, out.chroms[slot].name, tag)
+    }
+    out.total += tag.v.to_f64()
+    out.chroms[slot].tags.push(tag)
+}
+
+/// Add every read HOMER accepts from the BAM at `path` to `out`, in file order.
+pub fn read_bam_tags(path: str, mut out: TagParse)
+    needs { std.sys.Fs, std.tasks.Tasks } fails { BamInputError, std.sys.IoError } {
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let workers = std.num.clamp(std.tasks.Tasks.width(), 1, 8)
+        let reader = bloodqc.BamBatchReader.new(workers, 16)?
+        let slots: Vec<u64> = []
+        let started = false
+        loop {
+            let tiles = reader.next_batch(fd)?
+            if tiles.len() == 0 { break }
+            for tile in move tiles {
+                if reader.bam_header() is .Some(header) {
+                    if !started {
+                        slots = [std.u64.MAX for _ in 0..header.refs.len()]
+                        started = true
+                    }
+                    tile.visit(header) { r => add_record(mut out, mut slots, header.refs, r) }?
+                }
+                reader.recycle_tile(move tile)
+            }
+        }
+        let _ = bloodqc.BamBatchReader.finish(move reader)?
+    } catch {
+        bloodqc.BamError { message } => fail BamInputError { message },
+        _ => ?,
+    }
+}

@@ -1,0 +1,147 @@
+// Copied verbatim from ~/src/seqera/bloodqc bloodqc/bam/record.blood, bloodqc @ 16526480f150.
+// Do not edit here; only bam_adapter.blood may name bloodqc.* (see PORTMAP.md).
+namespace bloodqc
+
+/// One alignment body, excluding block_size. All slices borrow the input until
+/// the record callback returns. Reference IDs and positions use -1 for absent.
+pub struct BamRecord {
+    /// Original BAM record body, excluding the length prefix.
+    pub raw_body: [u8]
+    /// Raw bin as stored in BAM (not recomputed).
+    pub bin: u16
+    pub flags: u16
+    pub tid: i32
+    /// Zero-based alignment start.
+    pub pos: i64
+    pub mtid: i32
+    /// Zero-based mate alignment start.
+    pub mpos: i64
+    /// Raw mapping quality (255 when unknown).
+    pub mapq: u8
+    /// Read name without terminating NUL.
+    pub qname: [u8]
+    /// Number of query bases, excluding hard clips.
+    pub l_seq: u64
+    /// Signed template length.
+    pub tlen: i64
+    pub cigar: BamCigar
+    /// Packed nt16 sequence in stored orientation, high nibble first.
+    pub seq: [u8]
+    /// Raw Phred scores; missing scores are 0xff per base.
+    pub qual_or_missing: [u8]
+    /// Unmodified auxiliary bytes, including tag names and type codes.
+    pub aux_bytes: [u8]
+}
+
+/// A packed sequence of little-endian BAM CIGAR words, including long CG:B,I CIGARs.
+@derive(Copy)
+pub struct BamCigar { priv words: [u8] }
+
+/// SAM operator (MIDNSHP=X) and run length in bases.
+@derive(Copy)
+pub struct CigarOp { pub code: u8, pub length: u64 }
+
+/// Validate record boundaries and aux encoding; values remain borrowed and lazy.
+@inline(always)
+pub fn BamRecord.parse(body: [u8]) -> BamRecord from { body } fails { std.Malformed } {
+    if body.len() < 32 { fail std.Malformed { at: 0 } }
+    let pos = std.bytes.load_i32_le(body, 4).to_i64()
+    let mpos = std.bytes.load_i32_le(body, 24).to_i64()
+    if pos < -1 { fail std.Malformed { at: 4 } }
+    if mpos < -1 { fail std.Malformed { at: 24 } }
+    let name_end = 32 + body[8].to_u64()
+    let seq_start = name_end + 4 * std.bytes.load_u16_le(body, 12).to_u64()
+    let n = std.bytes.load_u32_le(body, 16).to_u64()
+    let qual_start = seq_start + (n + 1) / 2
+    let aux_start = qual_start + n
+    if name_end == 32 || aux_start > body.len() || body[name_end - 1] != 0 {
+        fail std.Malformed { at: 8 }
+    }
+    let aux_bytes = body[aux_start..]
+    let cigar = BamCigar { words: body[name_end..seq_start] }
+    // BAM v1.6: kS mN is a placeholder when CG carries the real alignment.
+    let long_candidate = cigar.len() == 2 && (cigar.words[0] & 15) == 4 &&
+        (cigar.words[4] & 15) == 3 && cigar.op(0).length == n
+    if long_candidate {
+        let cg = bam_aux_bytes(aux_bytes, "CG") catch {
+            std.Malformed { at } => fail std.Malformed { at: aux_start + at },
+        }
+        if cg is .Some(tag) && tag.kind == 'B' && tag.data[0] == 'I' {
+            cigar = BamCigar { words: tag.data[5..] }
+        }
+    }
+    check_bam_aux_encoding(aux_bytes, aux_start)?
+    for i in 0..cigar.len() {
+        if (cigar.words[4 * i] & 15) > 8 { fail std.Malformed { at: name_end + 4 * i } }
+    }
+    BamRecord {
+        raw_body: body, bin: std.bytes.load_u16_le(body, 10),
+        flags: std.bytes.load_u16_le(body, 14),
+        tid: std.bytes.load_i32_le(body, 0), pos,
+        mtid: std.bytes.load_i32_le(body, 20), mpos,
+        mapq: body[9], qname: body[32..name_end - 1],
+        l_seq: n, tlen: std.bytes.load_i32_le(body, 28).to_i64(),
+        cigar, seq: body[seq_start..qual_start],
+        qual_or_missing: body[qual_start..aux_start], aux_bytes,
+    }
+}
+
+/// Return the BAM nt16 code at a zero-based query position in stored orientation.
+pub fn BamRecord.encoded_base(r: BamRecord, i: u64) -> u8 requires i < r.l_seq {
+    let packed = r.seq[i / 2]
+    if i % 2 == 0 { packed >> 4 } else { packed & 15 }
+}
+
+/// Decode one zero-based query base as an ASCII IUPAC symbol.
+priv fn bam_base(r: BamRecord, i: u64) -> u8 requires i < r.l_seq {
+    "=ACMGRSVTWYHKDBN".byte(r.encoded_base(i).to_u64())
+}
+
+/// Empty when qualities were not recorded.
+priv fn bam_qual(r: BamRecord) -> [u8] {
+    let q = r.qual_or_missing
+    if q.len() > 0 && q[0] == 255 { q[..0] } else { q }
+}
+
+/// Number of CIGAR operations.
+pub fn BamCigar.len(c: BamCigar) -> u64 { c.words.len() / 4 }
+
+/// Decode one word without allocating an operation list.
+pub fn BamCigar.op(c: BamCigar, i: u64) -> CigarOp {
+    let word = std.bytes.load_u32_le(c.words, 4 * i)
+    let code = (word & 15).to_u64()
+    CigarOp { code: "MIDNSHP=X".byte(code), length: (word >> 4).to_u64() }
+}
+
+/// True for M, D, N, = and X.
+priv fn cigar_consumes_reference(op: CigarOp) -> bool {
+    op.code == 'M' || op.code == 'D' || op.code == 'N' || op.code == '=' || op.code == 'X'
+}
+
+/// True for M, I, S, = and X.
+priv fn cigar_consumes_query(op: CigarOp) -> bool {
+    op.code == 'M' || op.code == 'I' || op.code == 'S' || op.code == '=' || op.code == 'X'
+}
+
+// BAM §4.2.1: zero-span alignments occupy one base, including placed unmapped.
+priv fn bam_alignment_bin(start: i64, end: u64) -> u16 {
+    if start < 0 { return 4680 }
+    let first = start.to_u64()
+    let last = std.num.max(end, first + 1) - 1
+    let shift: u64 = 14
+    for offset in [4681u64, 585, 73, 9, 1] {
+        if first >> shift == last >> shift { return ((first >> shift) + offset).to_u16() }
+        shift += 3
+    }
+    0
+}
+
+/// Exclusive reference end; absent start treated as zero like RustQC.
+priv fn bam_end_pos(r: BamRecord) -> u64 {
+    let end = std.num.max(r.pos, 0).to_u64()
+    for i in 0..r.cigar.len() {
+        let op = r.cigar.op(i)
+        if cigar_consumes_reference(op) { end += op.length }
+    }
+    end
+}

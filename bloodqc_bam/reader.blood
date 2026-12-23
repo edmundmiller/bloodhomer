@@ -1,0 +1,224 @@
+// Copied verbatim from ~/src/seqera/bloodqc bloodqc/bam/reader.blood, bloodqc @ 16526480f150.
+// Do not edit here; only bam_adapter.blood may name bloodqc.* (see PORTMAP.md).
+namespace bloodqc
+
+/// Owned SAM header and BAM reference dictionary in tid order.
+@derive(Default)
+pub struct BamHeader {
+    pub text: str = ""
+    pub refs: Vec<BamReference> = []
+}
+
+/// One binary dictionary entry, length in bases.
+pub struct BamReference { pub name: str, pub length: u64 }
+
+/// A framing, checksum or alignment error, with stream position.
+@derive(Show)
+pub struct BamError { pub message: str }
+
+@derive(Copy)
+priv enum BamField { Magic, Text, Count, Reference, Record }
+
+priv struct BamHeaderReader {
+    header: BamHeader = BamHeader {}
+    field: BamField = .Magic
+    remaining: u64 = 0
+    offset: u64 = 0
+    pending: Vec<u8> = []
+}
+
+// Each header field and each record starts with a four-byte word. The frame
+// includes that word plus text, a name and its reference length, or a body.
+priv fn bam_frame_size(field: BamField, data: [u8], offset: u64) -> u64 fails { BamError } {
+    let n = std.bytes.load_u32_le(data, 0).to_u64()
+    if n > 2147483647 { fail BamError { message: "Negative BAM length at byte $offset" } }
+    match field {
+        .Magic | .Count => 4,
+        .Reference => 8 + n,
+        .Text | .Record => 4 + n,
+    }
+}
+
+// Feed just enough continuation bytes for one frame (possibly across groups).
+priv fn extend_bam_frame(mut pending: Vec<u8>, start: u64, field: BamField, data: [u8],
+    offset: u64) -> (u64, bool) fails { BamError } {
+    let used: u64 = 0
+    let have = pending.len() - start
+    if have < 4 {
+        used = std.num.min(4 - have, data.len())
+        pending.push_bytes(data[..used])
+        if have + used < 4 { return (used, false) }
+    }
+    let size = bam_frame_size(field, pending[start..], offset)?
+    let end = std.num.min(data.len(), used + size - (pending.len() - start))
+    pending.push_bytes(data[used..end])
+    (end, pending.len() - start == size)
+}
+
+priv fn validate_bam_dictionary(h: BamHeader) fails { BamError } {
+    let i: u64 = 0
+    for line in std.text.split_views(h.text, "\n") {
+        if !line.starts_with("@SQ\t") { continue }
+        let name_matches = false
+        let length_matches = false
+        for field in std.text.split_views(line.trim_end(), "\t") {
+            if i < h.refs.len() && field.starts_with("SN:") {
+                name_matches = field[3..] == h.refs[i].name
+            }
+            if i < h.refs.len() && field.starts_with("LN:") {
+                length_matches = (std.num.parse_u64(field[3..]) ?? 0) == h.refs[i].length
+            }
+        }
+        if !name_matches || !length_matches {
+            fail BamError { message: "BAM @SQ and binary reference dictionaries mismatch at tid $i" }
+        }
+        i += 1
+    }
+    // Files without a textual dictionary use the binary one, as in RustQC.
+    if i != 0 && i != h.refs.len() {
+        fail BamError { message: "BAM @SQ and binary reference dictionaries mismatch at tid $i" }
+    }
+}
+
+priv fn read_bam_header_field(mut s: BamHeaderReader, frame: [u8]) fails { std.Malformed } {
+    let word = std.bytes.load_u32_le(frame, 0).to_u64()
+    match s.field {
+        .Magic => {
+            if word != 0x014d4142 { fail std.Malformed { at: 0 } }
+            s.field = .Text
+        },
+        .Text => {
+            s.header.text = std.text.from_utf8_slice(frame[4..])?
+            s.field = .Count
+        },
+        .Count => {
+            s.remaining = word
+            s.field = if word == 0 { .Record } else { .Reference }
+        },
+        .Reference => {
+            if word < 2 || frame[3 + word] != 0 { fail std.Malformed { at: 4 } }
+            let name = std.text.from_utf8_slice(frame[4..3 + word])?
+            let length = std.bytes.load_u32_le(frame, 4 + word).to_u64()
+            if length == 0 || length > 2147483647 { fail std.Malformed { at: 4 + word } }
+            s.header.refs.push(BamReference { name, length })
+            s.remaining -= 1
+            if s.remaining == 0 { s.field = .Record }
+        },
+        .Record => fail std.Malformed { at: 0 },
+    }
+}
+
+priv fn accept_bam_header_field(mut s: BamHeaderReader, frame: [u8]) fails { BamError } {
+    read_bam_header_field(mut s, frame) catch {
+        std.Malformed { .. } => fail BamError { message: "Invalid BAM header at byte ${s.offset}" },
+    }
+    s.offset += frame.len()
+    if s.field is .Record { validate_bam_dictionary(s.header)? }
+}
+
+// Consume as much of the header as this group contains. Leave records untouched.
+priv fn read_bam_header_chunk(mut s: BamHeaderReader, data: [u8]) -> u64 fails { BamError } {
+    let pos: u64 = 0
+    if !s.pending.is_empty() {
+        let pending = std.mem.take(mut s.pending)
+        let (n, complete) = extend_bam_frame(mut pending, 0, s.field, data, s.offset)?
+        pos = n
+        if !complete { s.pending = move pending; return pos }
+        accept_bam_header_field(mut s, pending)?
+    }
+    while !(s.field is .Record) && data.len() - pos >= 4 {
+        let size = bam_frame_size(s.field, data[pos..], s.offset)?
+        if size > data.len() - pos { break }
+        accept_bam_header_field(mut s, data[pos..pos + size])?
+        pos += size
+    }
+    if !(s.field is .Record) && pos < data.len() {
+        s.pending.push_bytes(data[pos..])
+        return data.len()
+    }
+    pos
+}
+
+@inline(always)
+priv fn parse_bam_alignment(body: [u8], refs: i64, offset: u64) -> BamRecord from { body }
+    fails { BamError } {
+    let r = BamRecord.parse(body) catch {
+        std.Malformed { at } => fail BamError { message: "Invalid BAM record at byte $offset, body offset $at" },
+    }
+    if r.tid < -1 || r.tid.to_i64() >= refs || r.mtid < -1 || r.mtid.to_i64() >= refs {
+        fail BamError { message: "Invalid BAM reference id at byte $offset" }
+    }
+    r
+}
+
+/// Visit BAM alignments on the calling thread, stopping at the first typed failure.
+/// Parallel callers can drive BamBatchReader.next_batch and visit owned tiles instead.
+pub fn scan_bam(path: str, blocks_per_group: u64, visit: (BamHeader, BamRecord) -> () fails E)
+    -> BamHeader needs { std.sys.Fs } fails { E, std.sys.IoError, BamError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let (source, header, first, skip, offset) = open_bam_pipeline_source(fd, blocks_per_group)?
+    scan_bam_after_header(move source, fd, header, move first, skip, offset, visit)?
+    move header
+}
+
+// Both public serial traversal and the QC plan use the same fused loop.
+priv fn scan_bam_after_header(move source: BamPipelineSource, fd: std.os.Fd, header: BamHeader,
+    move first: Vec<u8>, skip: u64, offset: u64, visit: (BamHeader, BamRecord) -> () fails E)
+    needs { std.sys.Fs } fails { E, BamError, std.sys.IoError } {
+    let BamPipelineSource { bgzf, .. } = move source
+    let carry: Vec<u8> = []
+    let bytes = move first
+    let start = skip
+    let stream_at = offset
+    loop {
+        scan_serial_bam_records(header, mut carry, bytes[start..], stream_at + start, visit)?
+        stream_at += bytes.len()
+        start = 0
+        bgzf.lanes[0].out = move bytes
+        if prepare_bgzf_window(mut bgzf, fd, 1)? == 0 { break }
+        inflate_group(mut bgzf.lanes[0], bgzf.input.view_of()[bgzf.batch_start..bgzf.pos])
+        check_bgzf_batch(bgzf, 1)?
+        bytes = std.mem.take(mut bgzf.lanes[0].out)
+    }
+    if !carry.is_empty() {
+        fail BamError { message: "Truncated BAM record at uncompressed byte ${stream_at - carry.len()}" }
+    }
+}
+
+priv fn check_bam_end(h: BamHeaderReader, carry: [u8], offset: u64) fails { BamError } {
+    if !(h.field is .Record) {
+        fail BamError { message: "Truncated BAM header at uncompressed byte ${h.offset}" }
+    }
+    if !carry.is_empty() {
+        fail BamError { message: "Truncated BAM record at uncompressed byte $offset" }
+    }
+}
+
+// Fused serial path: check each length once and consume the live view. The only
+// bytes copied are a prefix/body split between consecutive BGZF groups.
+@inline(always)
+priv fn scan_serial_bam_records(h: BamHeader, mut carry: Vec<u8>, data: [u8], offset: u64,
+    visit: (BamHeader, BamRecord) -> () fails E) fails { E, BamError } {
+    let next: u64 = 0
+    let refs = h.refs.len().to_i64()
+    let beginning = offset - carry.len()
+    if !carry.is_empty() {
+        let (n, complete) = extend_bam_frame(mut carry, 0, .Record, data, beginning)?
+        if !complete { return }
+        next = n
+    }
+    for segment in 0..2 {
+        let (bytes, at, base) = if segment == 0 { (carry.view_of(), 0u64, beginning) }
+            else { (data, next, offset) }
+        while bytes.len() - at >= 4 {
+            let size = bam_frame_size(.Record, bytes[at..], base + at)?
+            if size > bytes.len() - at { break }
+            visit(h, parse_bam_alignment(bytes[at + 4..at + size], refs, base + at)?)?
+            at += size
+        }
+        if segment == 1 { next = at }
+    }
+    carry.clear()
+    if next < data.len() { carry.push_bytes(data[next..]) }
+}

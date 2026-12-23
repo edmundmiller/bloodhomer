@@ -1,0 +1,129 @@
+// Copied verbatim from ~/src/seqera/bloodqc bloodqc/bam/bam_pipeline.blood, bloodqc @ 16526480f150.
+// Do not edit here; only bam_adapter.blood may name bloodqc.* (see PORTMAP.md).
+namespace bloodqc
+
+// The first job starts after the dictionary and is already inflated. All
+// later jobs own a bounded group of consecutive complete BGZF blocks.
+priv struct BamInflateJob {
+    id: u64 = 0
+    compressed_offset: u64 = 0
+    compressed: Vec<u8> = []
+}
+
+priv struct BamPipelineSource {
+    bgzf: BgzfReader
+    next_id: u64 = 1
+}
+
+priv fn open_bam_pipeline_source(fd: std.os.Fd, blocks: u64) -> (BamPipelineSource, BamHeader, Vec<u8>, u64, u64)
+    needs { std.sys.Fs } fails { std.sys.IoError, BamError } {
+    let bgzf = new_bgzf_reader(1, blocks)?
+    let header = BamHeaderReader {}
+    let offset: u64 = 0
+    loop {
+        if prepare_bgzf_window(mut bgzf, fd, 1)? == 0 {
+            check_bam_end(header, [], offset)?
+            fail BamError { message: "BAM pipeline ended before dictionary" }
+        }
+        inflate_group(mut bgzf.lanes[0], bgzf.input.view_of()[bgzf.batch_start..bgzf.pos])
+        check_bgzf_batch(bgzf, 1)?
+        let start = read_bam_header_chunk(mut header, bgzf.lanes[0].out)?
+        if header.field is .Record {
+            let bytes = std.mem.take(mut bgzf.lanes[0].out)
+            let BamHeaderReader { header: dictionary, .. } = move header
+            return (BamPipelineSource { bgzf: move bgzf }, move dictionary, move bytes, start, offset)
+        }
+        offset += bgzf.lanes[0].out.len()
+    }
+}
+
+priv fn next_bam_inflate_job(mut source: BamPipelineSource, fd: std.os.Fd) -> Option<BamInflateJob>
+    needs { std.sys.Fs } fails { std.sys.IoError, BamError } {
+    if prepare_bgzf_window(mut source.bgzf, fd, 1)? == 0 { return .None }
+    let r = source.bgzf
+    let compressed: Vec<u8> = Vec.with_capacity(r.pos - r.batch_start)
+    compressed.push_bytes(r.input.view_of()[r.batch_start..r.pos])
+    let job = BamInflateJob { id: source.next_id, compressed_offset: r.offset + r.batch_start,
+        compressed: move compressed }
+    source.next_id += 1
+    .Some(move job)
+}
+
+priv fn inflate_bam_job(mut lane: BgzfLane, job: BamInflateJob) fails { BamError } {
+    lane.start = 0
+    lane.end = job.compressed.len()
+    inflate_group(mut lane, job.compressed)
+    if lane.error_at is .Some(at) {
+        fail BamError { message: "Invalid BGZF payload, size or CRC at compressed byte ${job.compressed_offset + at}" }
+    }
+}
+
+// Only this cursor crosses the ordered seam. An oversized record extends one
+// owned carry across arbitrarily many groups, never one whole tile per group.
+priv struct BamFrameSeam {
+    next_byte: u64
+    next_record: u64 = 0
+    carry: Vec<u8> = []
+}
+
+priv struct BamFramedGroup {
+    carried: Vec<u8> = []
+    start: u64
+    end: u64
+    byte_offset: u64
+    range: QcTileRange
+}
+
+// Run on the core that inflated the group, before any analysis. Publish the
+// next seam immediately, so the next worker frames while this worker analyzes.
+priv fn frame_bam_on_worker(mut seam: BamFrameSeam, id: u64, data: [u8], skip: u64) -> BamFramedGroup
+    fails { BamError } {
+    let offset = seam.next_byte
+    let group = BamFramedGroup { start: skip, end: skip, byte_offset: offset,
+        range: QcTileRange { id, first: seam.next_record, end: seam.next_record } }
+    seam.next_byte += data.len()
+    if !seam.carry.is_empty() {
+        let carry_offset = offset - seam.carry.len()
+        let (used, complete) = extend_bam_frame(mut seam.carry, 0, .Record, data, carry_offset)?
+        group.start = used
+        group.end = used
+        if !complete { return move group }
+        group.carried = std.mem.take(mut seam.carry)
+        seam.next_record += 1
+    }
+    let end = group.start
+    let count: u64 = 0
+    // With len >= 4 the word is in-bounds. Keep the success loop compact;
+    // an invalid u32 is not a record size even if a later chunk could fit it.
+    while data.len() - end >= 4 {
+        let n = std.bytes.load_u32_le(data, end).to_u64()
+        if n > 2147483647 { fail BamError { message: "Negative BAM length at byte ${offset + end}" } }
+        if n + 4 > data.len() - end { break }
+        count += 1
+        end += n + 4
+    }
+    group.end = end
+    seam.next_record += count
+    group.range.end = seam.next_record
+    if end < data.len() { seam.carry.push_bytes(data[end..]) }
+    move group
+}
+
+@inline(always)
+priv fn visit_bam_framed_group(group: BamFramedGroup, data: [u8], h: BamHeader, visit: (BamRecord) -> () fails E)
+    -> u64 fails { E, BamError } {
+    let count: u64 = 0
+    let refs = h.refs.len().to_i64()
+    for segment in 0..2 {
+        let (bytes, at, end, offset) = if segment == 0 {
+            (group.carried.view_of(), 0u64, group.carried.len(), group.byte_offset + group.start - group.carried.len())
+        } else { (data, group.start, group.end, group.byte_offset) }
+        while at < end {
+            let next = at + 4 + std.bytes.load_u32_le(bytes, at).to_u64()
+            visit(parse_bam_alignment(bytes[at + 4..next], refs, offset + at)?)?
+            count += 1
+            at = next
+        }
+    }
+    count
+}
