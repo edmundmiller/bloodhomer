@@ -21,3 +21,5 @@ jobs:
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - name: Test, check, lint, build, parity
         run: scripts/ci.sh
+      - name: Emit the bioconda source archive
+        run: scripts/package-source.sh

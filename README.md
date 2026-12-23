@@ -58,7 +58,11 @@ full list, including every exit status that differs and the HOMER quirks that ar
 ## Development
 
 With Blood 0.0.19 (`scripts/install-blood.sh <dir>`) and clang 16+: `scripts/ci.sh`.
-On a Mac, `scripts/build-linux.sh` runs the same for Linux in Apple `container`.
+On a Mac, `scripts/build-linux.sh arm64` runs the same for Linux in Apple `container`; `amd64`
+compiles and parity-tests the x86-64 build there.
+
+The bioconda recipe ([`recipe/`](recipe/)) builds from `scripts/package-source.sh`'s archive:
+the source plus the LLVM IR Blood emits per platform, compiled with conda's clang.
 
 ## Credits and license
 
