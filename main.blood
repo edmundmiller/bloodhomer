@@ -22,7 +22,7 @@ priv fn run_homer_tool(tool: str, args: [str], cmd: str) -> u8
         if tool == "makeTagDirectory" { make_tag_directory(args, cmd)? }
         else if tool == "makeUCSCfile" { make_ucsc_file(args)? }
         else if tool == "findPeaks" { find_peaks(args, cmd)? }
-        else { std.sys.Stdio.eprintln("!!! $tool is not ported yet !!!"); 1 }
+        else { pos2bed(args)? }
     } catch {
         std.sys.IoError { kind, path } => {
             std.sys.Stdio.eprintln("!!! $tool failed: $path: ${kind.message()} !!!")

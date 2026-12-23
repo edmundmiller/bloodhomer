@@ -1,0 +1,165 @@
+namespace bloodhomer
+
+// `pos2bed.pl <peaks.txt>` to stdout (bin/pos2bed.pl), including Perl's numeric quirks.
+
+/// Perl's string-to-number: the longest leading decimal number, else 0.
+pub fn perl_number(s: [u8]) -> f64 {
+    let i: u64 = 0
+    while i < s.len() && (s[i] == ' ' || (s[i] >= 9 && s[i] <= 13)) { i += 1 }
+    let start = i
+    if i < s.len() && (s[i] == '-' || s[i] == '+') { i += 1 }
+    let digits: u64 = 0
+    while i < s.len() && s[i] >= '0' && s[i] <= '9' {
+        i += 1
+        digits += 1
+    }
+    if i < s.len() && s[i] == '.' {
+        i += 1
+        while i < s.len() && s[i] >= '0' && s[i] <= '9' {
+            i += 1
+            digits += 1
+        }
+    }
+    if digits == 0 { return 0.0 }
+    let end = i
+    if i < s.len() && (s[i] == 'e' || s[i] == 'E') {
+        let j = i + 1
+        if j < s.len() && (s[j] == '-' || s[j] == '+') { j += 1 }
+        let exp_start = j
+        while j < s.len() && s[j] >= '0' && s[j] <= '9' { j += 1 }
+        if j > exp_start { end = j }
+    }
+    std.num.parse_f64(std.text.from_utf8_lossy(s[start..end])) catch { std.Malformed { .. } => 0.0 }
+}
+
+/// Perl prints numbers as `%.15g`.
+pub fn push_perl_number(mut out: std.bytes.Bytes, x: f64) {
+    if x == 0.0 {
+        out.push_byte('0')
+        return
+    }
+    if x.is_nan() {
+        out.push_str("NaN")
+        return
+    }
+    if x - x != 0.0 {
+        out.push_str(if x < 0.0 { "-Inf" } else { "Inf" })
+        return
+    }
+    let sci = std.text.fmt_f64_sci(x, 14)
+    let e = sci.find("e") ?? 0
+    let exponent = std.num.parse_i64(sci[e + 1..].clone()) ?? 0
+    if exponent < -4 || exponent >= 15 {
+        let mantissa = sci[..e].clone()
+        out.push_str(trim_fraction(mantissa))
+        out.push_byte('e')
+        out.push_byte(if exponent < 0 { '-' } else { '+' })
+        let magnitude = if exponent < 0 { (0 - exponent).to_u64() } else { exponent.to_u64() }
+        if magnitude < 10 { out.push_byte('0') }
+        out.push_u64(magnitude)
+    } else {
+        let fixed = std.text.fmt_f64_fixed_ties_even(x, (14 - exponent).to_u64())
+        out.push_str(trim_fraction(fixed))
+    }
+}
+
+priv fn trim_fraction(s: str) -> str {
+    if !s.contains(".") { return s.clone() }
+    let n = s.len()
+    while s.byte(n - 1) == '0' { n -= 1 }
+    if s.byte(n - 1) == '.' { n -= 1 }
+    s[..n].clone()
+}
+
+// `/^[\de\+\-]+$/`
+priv fn looks_integral(s: [u8]) -> bool {
+    if s.len() == 0 { return false }
+    for c in s {
+        if !((c >= '0' && c <= '9') || c == 'e' || c == '+' || c == '-') { return false }
+    }
+    true
+}
+
+/// Convert one peak file line, appending nothing for lines pos2bed skips.
+/// Returns whether a peak was converted.
+pub fn pos2bed_line(mut out: std.bytes.Bytes, raw: [u8]) -> bool {
+    let line: Vec<u8> = []
+    for c in raw { if c != '\r' { line.push(c) } }
+    if line.len() > 0 && line[0] == '#' {
+        out.push_bytes(line.view_of())
+        out.push_byte('\n')
+        return false
+    }
+    // Perl `split /\t/` drops trailing empty fields.
+    let fields: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    for i in 0..line.len() {
+        if line[i] == '\t' {
+            fields.push((start, i))
+            start = i + 1
+        }
+    }
+    fields.push((start, line.len()))
+    while fields.len() > 0 && fields[fields.len() - 1].0 == fields[fields.len() - 1].1 {
+        let _ = fields.pop() catch { NotFound => (0u64, 0u64) }
+    }
+    if fields.len() < 5 { return false }
+    let d = line.view_of()
+    let position = d[fields[2].0..fields[2].1]
+    if position.len() > 0 && !((position[0] >= '0' && position[0] <= '9') || position[0] == '.' || position[0] == '-') {
+        return false
+    }
+    let strand = d[fields[4].0..fields[4].1]
+    let minus = strand.len() == 1 && (strand[0] == '1' || strand[0] == '-')
+    let begin = perl_number(position) - 1.0
+    let end = d[fields[3].0..fields[3].1]
+    out.push_bytes(d[fields[1].0..fields[1].1])
+    out.push_byte('\t')
+    push_perl_number(mut out, if begin < 0.0 { 0.0 } else { begin })
+    out.push_byte('\t')
+    if perl_number(end) < 0.0 { out.push_byte('0') } else { out.push_bytes(end) }
+    out.push_byte('\t')
+    out.push_bytes(d[fields[0].0..fields[0].1])
+    out.push_byte('\t')
+    // Column 6 is kept only when it spells an integer; anything else scores 1.
+    if fields.len() > 5 {
+        let value = d[fields[5].0..fields[5].1]
+        if looks_integral(value) {
+            push_perl_number(mut out, (perl_number(value) + 0.5).floor())
+        } else {
+            out.push_byte('1')
+        }
+    } else {
+        out.push_byte('0')
+    }
+    out.push_byte('\t')
+    out.push_byte(if minus { '-' } else { '+' })
+    out.push_byte('\n')
+    true
+}
+
+/// Run pos2bed.pl; returns its exit status.
+pub fn pos2bed(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() != 1 || args[0].starts_with("-") {
+        std.sys.Stdio.eprintln("\n\tUsage: pos2bed.pl [options] <peak/pos file>\n")
+        std.sys.Stdio.eprintln("\tbloodhomer supports: <peak file>, written as BED to stdout")
+        return 0
+    }
+    let path = args[0].clone()
+    let read = try std.sys.Fs.read(path)
+    let .Ok(data) = move read else {
+        std.sys.Stdio.eprintln("!!! Could not open input file: $path!!!!")
+        return 2
+    }
+    let out = std.bytes.Bytes.with_capacity(data.len())
+    let total: u64 = 0
+    let at: u64 = 0
+    while at < data.len() {
+        let end = std.bytes.find_byte(data.view_of(), at, data.len(), '\n')
+        if pos2bed_line(mut out, data[at..end]) { total += 1 }
+        at = end + 1
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+    std.sys.Stdio.eprintln("\n\tConverted $total peaks total\n")
+    0
+}
