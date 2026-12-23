@@ -75,8 +75,8 @@ Usage text is abbreviated, Perl's `isn't numeric` warnings are not printed, and 
 (HOMER reads the allocator's padding there). `makeUCSCfile` builds the whole bedGraph in memory;
 its peak memory on a whole-genome tag directory has not been measured. If `-o` cannot be written,
 `makeUCSCfile` prints its progress lines before the error HOMER prints at once.
-`bloodqc_bam/` is copied verbatim from `~/src/seqera/bloodqc` (Blood path dependencies must be
-workspace members); `bam_adapter.blood` is its only user.
+`bloodqc_bam/` is copied verbatim from bloodqc, a Blood port of RustQC (GPL-3.0), at commit
+16526480f150 (Blood path dependencies must be workspace members); `bam_adapter.blood` is its only user.
 
 ### Exit statuses that differ from HOMER
 

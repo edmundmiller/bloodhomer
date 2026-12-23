@@ -8,7 +8,8 @@ homer 4.11-9, code v4.11.1). `scripts/regen_golden.py` rewrites it (Docker);
 ## Layout
 
 - `inputs/`: inputs under 5 MB, shared between cases. Larger ones (chr21 FASTA, nascent's
-  uniqmap) stay under `~/data/nascent-blood/`.
+  uniqmap) are listed as `fetched/...`: `scripts/fetch-fixtures.sh` downloads them from
+  nf-core/test-datasets and checks their sha256.
 - `<case>/inputs.tsv`: path in the work directory, source, sha256.
 - `<case>/steps/<n>-<tool>/`: `argv` (one argument per line), `stdout`, `stderr`, `exit`,
   `files/` (every file the step wrote; `x.gz.content` is the decompressed `x.gz`) and `tree`

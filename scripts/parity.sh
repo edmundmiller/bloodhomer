@@ -2,13 +2,13 @@
 # parity.sh [case ...]: replay golden/ with bloodhomer and compare every stdout, stderr,
 # exit status, output file and file list with HOMER's. No Docker needed.
 # Env: BLOODHOMER  binary to test (default: build one into a temp dir)
-#      DATA        root of the d0-data fixtures (default ~/data/nascent-blood)
+#      FIXTURES    what scripts/fetch-fixtures.sh downloaded (default .fixtures/)
 # Masks (golden/README.md): random track `color=R,G,B`; HOMER's usage and genome-list
 # text; Perl's "isn't numeric" warnings.
 set -uo pipefail
 pkg=$(cd "$(dirname "$0")/.." && pwd)
 golden=$pkg/golden
-data=${DATA:-$HOME/data/nascent-blood}
+fixtures=${FIXTURES:-$pkg/.fixtures}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/bloodhomer-parity.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 bin=${BLOODHOMER:-}
@@ -42,11 +42,11 @@ for c in "${cases[@]}"; do
   while IFS=$'\t' read -r target source sum; do
     mkdir -p "$(dirname "$work/$target")"
     case $source in
-      "~/data/nascent-blood/"*) src=$data/${source#"~/data/nascent-blood/"}; how="ln -s" ;;
+      fetched/*) src=$fixtures/${source#fetched/}; how="ln -s" ;;
       *) src=$golden/$source; how=cp ;;
     esac
     if [ ! -f "$src" ] || [ "$(sha "$src")" != "$sum" ]; then
-      echo "FAIL $c input $source is missing or changed"
+      echo "FAIL $c input $source is missing or changed (run scripts/fetch-fixtures.sh)"
       missing=1
       continue
     fi

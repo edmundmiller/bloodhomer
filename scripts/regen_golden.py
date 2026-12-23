@@ -5,7 +5,8 @@ usage: regen_golden.py [case ...]     # default: every case
 
 Inputs derived from the d0-data fixtures and the synthetic quirk inputs are written to
 golden/inputs/ (deterministic: fixed seeds); larger inputs are referenced by their path under
-~/data/nascent-blood and pinned by sha256. parity.sh replays the cases without Docker.
+fetched/ (see fetch-fixtures.sh) and pinned by sha256. parity.sh replays the cases without
+Docker. Maintainer script: it reads nf-core/nascent test outputs under DATA.
 """
 
 import gzip
@@ -462,7 +463,7 @@ def snapshot(work):
 def source_name(path):
     if GOLDEN in path.parents:
         return str(path.relative_to(GOLDEN))
-    return "~/data/nascent-blood/" + str(path.relative_to(DATA))
+    return "fetched/" + str(path.relative_to(FIXTURES))
 
 
 def run_case(name, inputs, steps):
