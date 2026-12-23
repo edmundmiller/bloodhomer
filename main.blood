@@ -3,6 +3,16 @@ namespace bloodhomer
 // One binary for the four HOMER programs nf-core/nascent runs, dispatched on the
 // name it was invoked by or on its first argument.
 
+/// Project version; package.blood, recipe/meta.yaml and the `v*` release tag must agree.
+pub const BLOODHOMER_VERSION: str = "0.1.0"
+/// HOMER release whose GRO-seq behavior golden/ records.
+pub const HOMER_UPSTREAM_VERSION: str = "4.11.1"
+
+/// The `bloodhomer --version` line.
+pub fn bloodhomer_version_line() -> str {
+    "bloodhomer $BLOODHOMER_VERSION (HOMER $HOMER_UPSTREAM_VERSION)"
+}
+
 priv const USAGE: str = "Usage: bloodhomer makeTagDirectory|makeUCSCfile|findPeaks|pos2bed ... (HOMER 4.11 GRO-seq subset)"
 
 /// HOMER program name for a subcommand or an `argv[0]` basename.
@@ -51,6 +61,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         tool = name
         cmd = invoked.clone()
     } else {
+        // Only under our own name: HOMER's tools have no `--version`.
+        if args.len() == 1 && args[0] == "--version" {
+            let line = std.bytes.Bytes.new()
+            line.push_str(bloodhomer_version_line())
+            line.push_byte('\n')
+            return try {
+                std.sys.Stdio.write_out(line.view_of())?
+                0
+            } catch {
+                std.sys.IoError { .. } => 1,
+            }
+        }
         let name = if args.len() > 0 { homer_tool_name(args[0].clone()) } else { Option<str>.None }
         let .Some(found) = name else {
             std.sys.Stdio.eprintln(USAGE)

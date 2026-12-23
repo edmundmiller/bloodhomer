@@ -140,3 +140,7 @@ test "findPeaks reports a transcript from a tag directory of only tags and tagIn
         assert text.contains("\nchr1-1-0\tchr1\t1001\t4991\t+\t0.139\t4140.000\n")
     }
 }
+
+test "--version names the project version, then the HOMER release it ports" {
+    assert bloodhomer_version_line() == "bloodhomer 0.1.0 (HOMER 4.11.1)"
+}
