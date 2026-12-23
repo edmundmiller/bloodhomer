@@ -12,7 +12,7 @@ else sha() { shasum -a 256 < "$1" | cut -d' ' -f1; }; fi
 fetch() { # fetch <url> <file> <sha256>
   [ -f "$2" ] && [ "$(sha "$2")" = "$3" ] && return 0
   mkdir -p "$(dirname "$2")"
-  curl -sSfL --retry 3 -o "$2" "$1"
+  curl -sSfL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1000 --speed-time 60 -o "$2" "$1"
   [ "$(sha "$2")" = "$3" ] || { echo "sha256 mismatch for $1" >&2; exit 1; }
 }
 

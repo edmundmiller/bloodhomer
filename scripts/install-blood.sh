@@ -15,7 +15,7 @@ case "$(uname -s)-$(uname -m)" in
 esac
 mkdir -p "$1"
 tarball=$1/blood-$version-$platform.tar.gz
-curl -sSfL --retry 3 -o "$tarball" \
+curl -sSfL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1000 --speed-time 60 -o "$tarball" \
   "https://github.com/anomalyco/blood/releases/download/v$version/blood-$version-$platform.tar.gz"
 if command -v sha256sum >/dev/null; then got=$(sha256sum "$tarball" | cut -d' ' -f1)
 else got=$(shasum -a 256 "$tarball" | cut -d' ' -f1); fi
