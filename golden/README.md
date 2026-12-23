@@ -13,6 +13,8 @@ homer 4.11-9, code v4.11.1). `scripts/regen_golden.py` rewrites it (Docker);
 - `<case>/steps/<n>-<tool>/`: `argv` (one argument per line), `stdout`, `stderr`, `exit`,
   `files/` (every file the step wrote; `x.gz.content` is the decompressed `x.gz`) and `tree`
   (every file in the work directory after the step). Steps run in order in one directory.
+  `exit.bloodhomer`, where present, is the status bloodhomer returns instead of HOMER's
+  (PORTMAP.md, Limits).
 
 ## What each step reads
 
@@ -49,4 +51,7 @@ homer 4.11-9, code v4.11.1). `scripts/regen_golden.py` rewrites it (Docker);
 | `genome-r-suffix` | `edges.far` means `edges.fa` |
 | `unknown-option` | exit 0 and nothing written |
 | `rerun-tagdir` | a rerun removes stale `*.tags.tsv` only |
+| `chrom-count` | the warning past 1,000 chromosomes (not at 1,000). `*.tags.tsv` are listed in `tree` but not stored |
+| `uniqmap-mismatch` | strand files that disagree on size, including truncated headers; bloodhomer exits 1 |
+| `bedgraph-reduction` | bedGraph thinning past the size limit, triggered by a large `Unique Positions` |
 | `pos2bed-quirks` | Perl number formatting, skipped rows, CRLF, strand spellings |

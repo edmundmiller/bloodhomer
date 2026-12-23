@@ -1,0 +1,11 @@
+deep.bedGraph.gz
+deep_tagdir/chr1.tags.tsv
+deep_tagdir/chr10.tags.tsv
+deep_tagdir/chr2.tags.tsv
+deep_tagdir/chrS.tags.tsv
+deep_tagdir/chrT.tags.tsv
+deep_tagdir/scaffold_9.tags.tsv
+deep_tagdir/tagInfo.txt
+half.bedGraph.gz
+half_tagdir/chr21.tags.tsv
+half_tagdir/tagInfo.txt

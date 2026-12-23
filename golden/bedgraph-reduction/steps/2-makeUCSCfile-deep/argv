@@ -1,0 +1,6 @@
+makeUCSCfile
+deep_tagdir
+-o
+deep.bedGraph
+-strand
+separate

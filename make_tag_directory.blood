@@ -37,7 +37,7 @@ priv fn usage_error(message: str) -> u8 needs { std.sys.Stdio } {
 }
 
 // Options HOMER's makeTagDirectory accepts that are not ported.
-priv const TAG_DIRECTORY_OTHER_OPTIONS: str = " -keep -keepOne -keepAll -unique -read1 -read2 -totalReads -mask -update -flip -C -forceBED -assignMidPoint -directional -rmsoft -omitSN -force5th -single -chrOnly -illuminaPE -bowtiePE -normGC -normLength -normOligo -mCcontext -oligoStart -oligoEnd -restrictionSiteLength -minCounts -PEbgLength -normFixedOligo -removePEbg -removeSpikes -mis -sspe -mapq -rsmis -freqStart -freqEnd -minlen -maxlen -removeSelfLigation -removeRestrictionEnds -iterNorm -minNormRatio -maxNormRatio -filterReads -restrictionSite -both -one -onlyOne -none -tbp -name -precision -len -fragLength -format "
+priv const TAG_DIRECTORY_OTHER_OPTIONS: str = " -keep -keepOne -keepAll -unique -read1 -read2 -totalReads -mask -update -flip -C -forceBED -assignMidPoint -directional -rmsoft -omitSN -force5th -single -chrOnly -illuminaPE -bowtiePE -normGC -normLength -normOligo -mCcontext -oligoStart -oligoEnd -restrictionSiteLength -minCounts -PEbgLength -normFixedOligo -removePEbg -removeSpikes -mis -sspe -mapq -rsmis -freqStart -freqEnd -minlen -maxlen -removeSelfLigation -removeRestrictionEnds -iterNorm -minNormRatio -maxNormRatio -filterReads -restrictionSite -both -one -onlyOne -none -tbp -name -precision -len -fragLength -format -d -t "
 
 priv fn is_regular_file(path: str) -> bool needs { std.sys.Fs } {
     let meta = try std.sys.Fs.stat_os(std.path.OsPath.from_str(path))
@@ -77,6 +77,9 @@ pub fn parse_tag_directory_args(args: [str]) -> Result<TagDirectoryOptions, u8>
                 options.missing_genome = true
             }
             options.genome = .Some(genome)
+        } else if a == "-genome" {
+            // HOMER segfaults here.
+            return .Err(unsupported_option("makeTagDirectory", "-genome without a FASTA path"))
         } else if a == "-checkGC" {
             options.check_gc = true
         } else if a.starts_with("-") {
@@ -248,9 +251,17 @@ pub fn make_tag_directory(args: [str], cmd: str) -> u8
     remove_tag_files(dir)?
 
     let parse = new_tag_parse()
+    let warned = false
     for bam in options.bams {
         std.sys.Stdio.eprintln("\n\tTreating $bam as a bam file\n\tReading alignment file $bam")
         read_bam_tags(bam, mut parse)?
+        // HOMER prints this while reading the file that brings the 1001st chromosome.
+        if !warned && parse.chroms.len() > 1000 {
+            warned = true
+            std.sys.Stdio.eprintln("!!! Warning: more than 1000 chromosomes detected.  This can casue file I/O problems")
+            std.sys.Stdio.eprintln("!!! If the command fails, consider reruning makeTagDirectories with \"-single\"")
+            std.sys.Stdio.eprintln("!!! so that it uses a single tag file instead of one per chromosome")
+        }
     }
     if parse.total < 1.0 {
         std.sys.Stdio.eprintln("\t!!! Something is wrong - no reads were added to tag directory !!!")

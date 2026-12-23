@@ -92,6 +92,22 @@ test "unsupported options fail with status 1, unknown ones with HOMER's status 0
         assert parse_tag_directory_args(["td", "-keepAll", "x.bam"]) is .Err(1)
         assert parse_tag_directory_args(["td", "-bogus", "x.bam"]) is .Err(0)
         assert std.sys.Stdio.Capture.stderr_text()?.contains("bloodhomer makeTagDirectory does not support -keepAll")
+        // Options that add to an existing tag directory.
+        assert parse_tag_directory_args(["td", "-d", "other"]) is .Err(1)
+        // HOMER segfaults on a trailing `-genome`.
+        assert parse_tag_directory_args(["td", "x.bam", "-genome"]) is .Err(1)
+        assert find_peaks(["td", "-style", "groseq", "-localSize", "10"], "")? == 1
+        assert pos2bed(["p.txt", "-bed"])? == 1
+        assert pos2bed(["-float", "p.txt"])? == 1
+        assert pos2bed([])? == 0
+    }
+}
+
+test "a -single tag directory fails instead of reporting nothing" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("td")?
+        std.sys.Fs.write("td/tagInfo.txt", std.bytes.of_str("name\tUnique Positions\tTotal Tags\ngenome\t1\t1.0\nsingleTagFile=true\n"))?
+        assert find_peaks(["td", "-style", "groseq", "-o", "p.txt"], "")? == 1
     }
 }
 

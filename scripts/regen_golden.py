@@ -30,6 +30,10 @@ DATA = Path.home() / "data/nascent-blood"
 FIXTURES = DATA / "fixtures"
 SCRATCH = DATA / "homer-port/golden-scratch"
 LIMIT = 5 * 1000 * 1000
+# Cases whose files of one kind are listed in `tree` but not stored.
+UNRECORDED = {"chrom-count": ".tags.tsv"}
+# Steps where bloodhomer deliberately exits differently (PORTMAP.md, Limits).
+BLOODHOMER_EXIT = {("uniqmap-mismatch", "3-findPeaks"): 1, ("uniqmap-mismatch", "4-findPeaks-short"): 1}
 
 CHR21 = FIXTURES / "genome/GRCh38_chr21.fa"
 UNIQMAP = FIXTURES / "uniqmap/uniqmap.GRCh38_chr21.50nt"
@@ -300,6 +304,44 @@ def build_pos2bed():
     (INPUTS / "pos2bed.peaks.txt").write_bytes(("\n".join(rows) + "\n").encode())
 
 
+def build_chrom_count():
+    """1,001 chromosomes: one BAM with reads on 1,000 of them, one that adds the last."""
+    rng = random.Random(16)
+    chroms = [(f"c{i}", 100) for i in range(1001)]
+    write_fasta(INPUTS / "chrom-count.fa", [(n, bases(rng, length)) for n, length in chroms])
+    reads = [(f"r{i}", 0, n, 10, 60, "30M", "*") for i, (n, _) in enumerate(chroms)]
+    write_bam(INPUTS / "chrom-count-1000.bam", chroms, reads[:1000])
+    write_bam(INPUTS / "chrom-count-last.bam", chroms, reads[1000:])
+
+
+def build_uniqmap_mismatch():
+    """Strand files that disagree on their bit count, whole and truncated headers."""
+    for directory, chrom, plus, minus in (
+            ("um", "chr2", struct.pack("<I", 16) + bytes(3), struct.pack("<I", 32) + bytes(5)),
+            ("um-short", "chr1", b"\x05\x01", b"")):
+        d = INPUTS / "uniqmap-mismatch" / directory
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{chrom}.p.uniqmap").write_bytes(plus)
+        (d / f"{chrom}.n.uniqmap").write_bytes(minus)
+
+
+# Tag files borrowed from another case, with `Unique Positions` raised until the
+# bedGraph passes HOMER's size limit: reduction = 1e10 / 2 / 6.1 / positions.
+REDUCTION = {"half": ("cd4", "cd4_tagdir", 1_600_000_000), "deep": ("transcripts", "s_tagdir", 40_000_000_000)}
+
+
+def tag_files(case, tagdir):
+    source = GOLDEN / case / "steps/1-makeTagDirectory/files" / tagdir
+    return sorted(source.glob("*.tags.tsv"))
+
+
+def build_reduction():
+    for label, (case, tagdir, positions) in REDUCTION.items():
+        total = sum(float(line.split("\t")[4]) for p in tag_files(case, tagdir) for line in p.read_text().splitlines())
+        (INPUTS / f"reduction-{label}.tagInfo.txt").write_text(
+            f"name\tUnique Positions\tTotal Tags\ngenome\t{positions}\t{total:.1f}\nfragmentLengthEstimate=150\t\t\n")
+
+
 def build_fixture_inputs():
     order = {}
     for group in ("cd4", "jurkat"):
@@ -386,6 +428,27 @@ def cases(order):
                  if p.name == "tagInfo.txt" or p.name.endswith(".tags.tsv")],
         pipeline("s", "unused.fa", [])[1:],
     )
+    # HOMER warns once it passes 1,000 chromosomes, not at 1,000.
+    count = lambda tagdir, *bams: ["makeTagDirectory", tagdir, "-genome", "chrom-count.fa", "-checkGC", *bams]
+    out["chrom-count"] = (
+        [(n, INPUTS / n) for n in ("chrom-count.fa", "chrom-count-1000.bam", "chrom-count-last.bam")],
+        [("1-makeTagDirectory", count("a_tagdir", "chrom-count-1000.bam")),
+         ("2-makeTagDirectory", count("b_tagdir", "chrom-count-1000.bam", "chrom-count-last.bam"))],
+    )
+    find = lambda um, peaks: ["findPeaks", "s_tagdir", "-style", "groseq", "-o", peaks, "-uniqmap", um]
+    out["uniqmap-mismatch"] = (
+        lambda: out["tagdir-only"][0]() + tree_inputs("um", INPUTS / "uniqmap-mismatch/um")
+        + tree_inputs("um-short", INPUTS / "uniqmap-mismatch/um-short"),
+        [("3-findPeaks", find("um", "p.txt")), ("4-findPeaks-short", find("um-short", "q.txt"))],
+    )
+    out["bedgraph-reduction"] = (
+        lambda: [row for label, (case, tagdir, _) in REDUCTION.items() for row in
+                 [(f"{label}_tagdir/tagInfo.txt", INPUTS / f"reduction-{label}.tagInfo.txt")]
+                 + [(f"{label}_tagdir/{p.name}", p) for p in tag_files(case, tagdir)]],
+        [(f"{n}-makeUCSCfile-{label}",
+          ["makeUCSCfile", f"{label}_tagdir", "-o", f"{label}.bedGraph", "-strand", "separate"])
+         for n, label in enumerate(REDUCTION, 1)],
+    )
     return out
 
 
@@ -430,10 +493,14 @@ def run_case(name, inputs, steps):
         (dest / "stdout").write_bytes(done.stdout)
         (dest / "stderr").write_bytes(done.stderr)
         (dest / "exit").write_text(f"{done.returncode}\n")
+        if (name, step) in BLOODHOMER_EXIT:
+            (dest / "exit.bloodhomer").write_text(f"{BLOODHOMER_EXIT[name, step]}\n")
         after = snapshot(work)
         for rel, digest in sorted(after.items()):
             # Rewritten files count too, even when the bytes did not change.
             written = before.get(rel) != digest or rel.startswith(argv[1] + "/") and argv[0] == "makeTagDirectory"
+            if rel.endswith(UNRECORDED.get(name, "\0")):
+                continue
             if not written or rel in {t for t, _ in inputs} and before.get(rel) == digest:
                 continue
             target = dest / "files" / rel
@@ -460,6 +527,9 @@ def main():
     build_pair_cap()
     build_genome_edges()
     build_pos2bed()
+    build_chrom_count()
+    build_uniqmap_mismatch()
+    build_reduction()
     for p in INPUTS.rglob("*"):
         assert not p.is_file() or p.stat().st_size < LIMIT, f"{p} is over 5 MB"
     table = cases(order)

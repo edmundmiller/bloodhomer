@@ -310,13 +310,18 @@ priv fn push_groseq_header(mut out: std.bytes.Bytes, dir: str, count: u64, total
 }
 
 // Options HOMER's findPeaks accepts; only `-o`, `-uniqmap` and `-style groseq` are ported.
-priv const FIND_PEAKS_OPTIONS: str = " -i -o -fragLength -len -inputFragLength -gtf -inputPeaks -excludePeaks -rev -center -nfr -uniqmap -region -regionRes -gsize -size -expectmC -mCthresh -minNumC -pseudoCount -superWindow -superSlope -typical -endFold -tssFold -bodyFold -norm -confPvalue -tssSize -minBodySize -maxBodySize -minDist -tbp -inputtbp -method -style -strand -methylC -mC -unmethylC -fdr -poisson -tagThreshold -minReadDepth -minTagThreshold -ntagThreshold -P -F -L -LP -C "
+priv const FIND_PEAKS_OPTIONS: str = " -i -o -fragLength -len -inputFragLength -gtf -inputPeaks -excludePeaks -rev -center -nfr -uniqmap -region -regionRes -gsize -size -expectmC -mCthresh -minNumC -pseudoCount -superWindow -superSlope -typical -endFold -tssFold -bodyFold -norm -confPvalue -tssSize -minBodySize -maxBodySize -minDist -tbp -inputtbp -method -style -strand -methylC -mC -unmethylC -fdr -poisson -tagThreshold -minReadDepth -minTagThreshold -ntagThreshold -P -F -L -LP -C -inputSize -localSize "
 
 priv fn peaks_usage(message: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(message)
     std.sys.Stdio.eprintln("\n\tUsage: findPeaks <tag directory> [options]\n")
     std.sys.Stdio.eprintln("\tbloodhomer supports: <tag directory> -style groseq [-o <file>] [-uniqmap <directory>]")
     0
+}
+
+priv fn unwritable_output(path: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Could not open $path for writing!!!")
+    1
 }
 
 /// Run findPeaks; returns HOMER's exit status.
@@ -351,9 +356,9 @@ pub fn find_peaks(args: [str], cmd: str) -> u8
     if !groseq { return unsupported_option("findPeaks", "anything but -style groseq") }
 
     let tags = open_tag_directory(dir) catch {
-        TagDirectoryInvalid { message } => {
+        TagDirectoryInvalid { message, status } => {
             std.sys.Stdio.eprintln(message)
-            return 0
+            return status
         },
         std.sys.IoError { kind, path } => {
             std.sys.Stdio.eprintln("$path: ${kind.message()}")
@@ -361,6 +366,11 @@ pub fn find_peaks(args: [str], cmd: str) -> u8
         },
     }
     std.sys.Stdio.eprintln("\tFragment Length = 150")
+    // HOMER opens `-o` before looking for transcripts, so a failed run leaves it empty.
+    if output is .Some(path) {
+        let opened = try std.sys.Fs.write(path, [])
+        if opened is .Err(_) { return unwritable_output(path) }
+    }
     std.sys.Stdio.eprintln("\tGRO-Seq Transcript Analysis (new version June 2012)...")
 
     let names = tags.chrom_names.view_of()
@@ -411,10 +421,7 @@ pub fn find_peaks(args: [str], cmd: str) -> u8
 
     if output is .Some(path) {
         let written = try std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))
-        if written is .Err(_) {
-            std.sys.Stdio.eprintln("Could not open $path for writing!!!")
-            return 1
-        }
+        if written is .Err(_) { return unwritable_output(path) }
     } else {
         std.sys.Stdio.write_out(out.view_of())?
     }

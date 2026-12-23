@@ -12,6 +12,13 @@ pub struct UniqMapChrom {
 /// A uniqmap directory HOMER would crash or quit on.
 pub struct UniqMapInvalid { pub message: str }
 
+// HOMER's `fread` of the bit count: a short file fills only the low bytes.
+priv fn uniqmap_bit_count(data: [u8]) -> u32 {
+    let count: u32 = 0
+    for i in 0..std.num.min(4u64, data.len()) { count += data[i].to_u32() << (i * 8).to_u32() }
+    count
+}
+
 /// A missing plus file means "nothing mappable", which still adjusts the profile.
 pub fn load_uniqmap_chrom(dir: str, chrom: str) -> UniqMapChrom
     needs { std.sys.Fs } fails { std.sys.IoError, UniqMapInvalid } {
@@ -19,11 +26,15 @@ pub fn load_uniqmap_chrom(dir: str, chrom: str) -> UniqMapChrom
     if !std.sys.Fs.exists(plus_path)? { return UniqMapChrom {} }
     let plus = std.sys.Fs.read(plus_path)?
     let minus = std.sys.Fs.read("$dir/$chrom.n.uniqmap")?
-    if plus.len() < 4 || minus.len() < 4 ||
-        std.bytes.load_u32_le(plus.view_of(), 0) != std.bytes.load_u32_le(minus.view_of(), 0) {
-        fail UniqMapInvalid { message: "Something is probably wrong with your uniqmap files for $chrom" }
+    let psize = uniqmap_bit_count(plus.view_of())
+    let nsize = uniqmap_bit_count(minus.view_of())
+    let wrong = "Something is probably wrong with your uniqmap files for $chrom"
+    if psize != nsize {
+        fail UniqMapInvalid { message: "!!! psize = ${psize.to_i32()} nsize = ${nsize.to_i32()}\n$wrong" }
     }
-    let size = std.bytes.load_u32_le(plus.view_of(), 0).to_u64()
+    // HOMER carries on with a truncated header; that would hide a broken download.
+    if plus.len() < 4 || minus.len() < 4 { fail UniqMapInvalid { message: wrong } }
+    let size = psize.to_u64()
     let bytes = size / 8 + 1
     let map = UniqMapChrom { size, plus: [0u8 for _ in 0..bytes], minus: [0u8 for _ in 0..bytes] }
     for i in 0..std.num.min(bytes, plus.len() - 4) { map.plus[i] = plus[i + 4] }

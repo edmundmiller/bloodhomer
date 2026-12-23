@@ -1,0 +1,6 @@
+makeUCSCfile
+half_tagdir
+-o
+half.bedGraph
+-strand
+separate

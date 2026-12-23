@@ -1,0 +1,3 @@
+name	Unique Positions	Total Tags
+genome	40000000000	48278.0
+fragmentLengthEstimate=150		

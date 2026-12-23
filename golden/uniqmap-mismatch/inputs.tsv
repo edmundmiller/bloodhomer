@@ -1,0 +1,11 @@
+s_tagdir/chr1.tags.tsv	transcripts/steps/1-makeTagDirectory/files/s_tagdir/chr1.tags.tsv	04d46dbc54fbcefe379b79e7c35a582c95942317148793c31cce5677dd368253
+s_tagdir/chr10.tags.tsv	transcripts/steps/1-makeTagDirectory/files/s_tagdir/chr10.tags.tsv	c0ae6c1a0e0df34dc4162ef4839e65b85692496c6e9c6d1d5be76f8f79b1e021
+s_tagdir/chr2.tags.tsv	transcripts/steps/1-makeTagDirectory/files/s_tagdir/chr2.tags.tsv	468cc244a0596f2ee35a0f66f48d8e2b01f9905f18a6041b78e3a73b99540f44
+s_tagdir/chrS.tags.tsv	transcripts/steps/1-makeTagDirectory/files/s_tagdir/chrS.tags.tsv	f07afaca278a6e128f42aafd1946c16e7de61a887f4e1540c153e44df65df492
+s_tagdir/chrT.tags.tsv	transcripts/steps/1-makeTagDirectory/files/s_tagdir/chrT.tags.tsv	76a1200953f0df622a0e2bedb265df1aa7c7e39d253518ca5bf492311d3ff1a9
+s_tagdir/scaffold_9.tags.tsv	transcripts/steps/1-makeTagDirectory/files/s_tagdir/scaffold_9.tags.tsv	443b57c7ba3c3b0d0beb7039f799f36a3a59b56d48ee1a540174b20879f72efa
+s_tagdir/tagInfo.txt	transcripts/steps/1-makeTagDirectory/files/s_tagdir/tagInfo.txt	878eedbef3004e22182b1c8f18c49ae635230a9d45be59bb6ceecd1aad659794
+um/chr2.n.uniqmap	inputs/uniqmap-mismatch/um/chr2.n.uniqmap	b524830fb1b95fef6024db23ac1d140a0f5ffe64907f0049e7378d0743cdf946
+um/chr2.p.uniqmap	inputs/uniqmap-mismatch/um/chr2.p.uniqmap	5aba06a74a66fb57aa4abe9f435ee70059b86d09a89fd9c617ec6ee79c9c2446
+um-short/chr1.n.uniqmap	inputs/uniqmap-mismatch/um-short/chr1.n.uniqmap	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+um-short/chr1.p.uniqmap	inputs/uniqmap-mismatch/um-short/chr1.p.uniqmap	8aabab9ba98811ca008e888337c0290d8486cb190834590effdd74e974b1f1db

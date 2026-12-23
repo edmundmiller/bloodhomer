@@ -61,7 +61,10 @@ for c in "${cases[@]}"; do
     while IFS= read -r a; do argv+=("$a"); done < "$step/argv"
     (cd "$work" && PATH="$tmp/tools:/usr/bin:/bin" "${argv[@]}") > "$tmp/stdout" 2> "$tmp/stderr"
     status=$?
-    [ "$status" = "$(cat "$step/exit")" ]; report $? "$s exit=$status"
+    # exit.bloodhomer: a deliberate divergence from HOMER's status (PORTMAP.md, Limits).
+    want=$step/exit
+    [ -f "$step/exit.bloodhomer" ] && want=$step/exit.bloodhomer
+    [ "$status" = "$(cat "$want")" ]; report $? "$s exit=$status"
     cmp -s "$tmp/stdout" "$step/stdout"; report $? "$s stdout"
     cmp -s <(mask_usage < "$tmp/stderr") <(mask_usage < "$step/stderr"); report $? "$s stderr"
     if [ -d "$step/files" ]; then

@@ -1,0 +1,6 @@
+makeTagDirectory
+a_tagdir
+-genome
+chrom-count.fa
+-checkGC
+chrom-count-1000.bam

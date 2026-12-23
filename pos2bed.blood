@@ -138,12 +138,18 @@ pub fn pos2bed_line(mut out: std.bytes.Bytes, raw: [u8]) -> bool {
     true
 }
 
+// Options HOMER's pos2bed.pl accepts; none are ported.
+priv const POS2BED_OPTIONS: str = " -o -bed -track -float -color -5 "
+
 /// Run pos2bed.pl; returns its exit status.
 pub fn pos2bed(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    if args.len() != 1 || args[0].starts_with("-") {
+    if args.len() == 0 {
         std.sys.Stdio.eprintln("\n\tUsage: pos2bed.pl [options] <peak/pos file>\n")
         std.sys.Stdio.eprintln("\tbloodhomer supports: <peak file>, written as BED to stdout")
         return 0
+    }
+    if args.len() > 1 || POS2BED_OPTIONS.contains(" ${args[0]} ") {
+        return unsupported_option("pos2bed.pl", "options or more than one argument")
     }
     let path = args[0].clone()
     let read = try std.sys.Fs.read(path)

@@ -165,9 +165,9 @@ pub fn make_ucsc_file(args: [str]) -> u8
     if !options.separate { return unsupported_option("makeUCSCfile", "anything but -strand separate") }
     let dir = options.directory.clone()
     let tags = open_tag_directory(dir) catch {
-        TagDirectoryInvalid { message } => {
+        TagDirectoryInvalid { message, status } => {
             std.sys.Stdio.eprintln(message)
-            return 0
+            return status
         },
         std.sys.IoError { kind, path } => {
             std.sys.Stdio.eprintln("$path: ${kind.message()}")
