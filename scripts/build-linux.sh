@@ -16,7 +16,7 @@ run() { # run <arch> <script>
   container run --rm --arch "$1" --cpus 6 --memory 8g -v "$pkg/dist:/dist" ubuntu:24.04 bash -euc "
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
-apt-get install -y -qq clang lld curl unzip ca-certificates binutils git >/dev/null
+apt-get install -y -qq clang curl unzip ca-certificates binutils git >/dev/null
 git config --global --add safe.directory '*'
 git clone -q /dist/head.git /tmp/src
 cd /tmp/src

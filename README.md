@@ -22,7 +22,8 @@ After the first release:
 - Release tarballs for linux-x86_64, linux-arm64 and macos-arm64 (macOS 15 or later), with
   `SHA256SUMS`.
 
-The linux-x86_64 build needs an x86-64-v3 CPU (AVX2; Intel Haswell or AMD Excavator and later).
+The Linux tarballs need glibc 2.34 or later (the bioconda package needs 2.17). The linux-x86_64
+builds need an x86-64-v3 CPU (AVX2; Intel Haswell or AMD Excavator and later).
 
 ## Usage
 
