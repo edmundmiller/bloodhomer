@@ -19,7 +19,8 @@ ported**. Unported options and modes exit 1.
 After the first release:
 
 - Bioconda (once the recipe is accepted): `conda install -c conda-forge -c bioconda bloodhomer`
-- Release tarballs for linux-x86_64, linux-arm64 and macos-arm64, with `SHA256SUMS`.
+- Release tarballs for linux-x86_64, linux-arm64 and macos-arm64 (macOS 15 or later), with
+  `SHA256SUMS`.
 
 The linux-x86_64 build needs an x86-64-v3 CPU (AVX2; Intel Haswell or AMD Excavator and later).
 
