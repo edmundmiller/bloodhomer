@@ -1,0 +1,230 @@
+namespace bloodhomer
+
+// `makeUCSCfile <tagdir> -o <out>.bedGraph -strand separate` (cpp/makeUCSCfile.cpp).
+
+priv const NORM_TAG_COUNT: f64 = 1.0e7
+priv const NORM_LENGTH: f64 = 100.0
+priv const MIN_NORM_LENGTH: i64 = 25
+
+// Options HOMER's makeUCSCfile accepts; only `-o` and `-strand separate` are ported.
+priv const UCSC_OPTIONS: str = " -fsize -fragLength -inputFragLength -strand -skipChr -log -log2 -subtract -noheader -i -o -normLength -mintbp -mininputtbp -avg -neg -uniqmap -circos -noadj -raw -style -tbp -inputtbp -pseudo -lastTag -res -name -adjust -inputAdjust -norm -bigWig -color -CpG -RNA -dnase -tss "
+
+priv struct UcscOptions {
+    directory: str
+    output: Option<str> = .None
+    separate: bool = false
+}
+
+priv fn ucsc_usage(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    std.sys.Stdio.eprintln("\n\tUsage: makeUCSCfile <tag directory> [options]\n")
+    std.sys.Stdio.eprintln("\tbloodhomer supports: <tag directory> [-o <file>] [-strand separate]")
+    0
+}
+
+/// A coverage step: at `p` the depth changes by (later: becomes) `v`.
+@derive(Copy)
+priv struct CoverageStep { p: i64, v: f32, len: i32 }
+
+/// `getCoverageTags`: running depth of the reads on one strand, extended to
+/// `fragment` bp and never past the last tag position.
+priv fn coverage_steps(tags: [Tag], strand: u8, norm: f64, fragment: i64) -> Vec<CoverageStep> {
+    let last_position = if tags.len() > 0 { tags[tags.len() - 1].p.to_i64() } else { 0 }
+    let steps: Vec<CoverageStep> = Vec.with_capacity<CoverageStep>(tags.len() * 2)
+    for t in tags {
+        if t.d != strand { continue }
+        let padj: i64 = if t.d == 0 { -1 } else { 0 }
+        let v = t.v * norm.to_f32()
+        let length = if fragment == -12345 { t.len.to_i64() } else { fragment }
+        v = (v.to_f64() * (NORM_LENGTH / std.num.max(length, MIN_NORM_LENGTH).to_f64())).to_f32()
+        let start = t.p.to_i64() + padj
+        steps.push(CoverageStep { p: std.num.min(start, last_position), v: if t.d == 0 { v } else { 0.0 - v }, len: t.len })
+        let end = if t.d == 0 { start + length } else { start - length }
+        if end < 0 { end = 1 }
+        steps.push(CoverageStep { p: std.num.min(end, last_position), v: if t.d == 0 { 0.0 - v } else { v }, len: t.len })
+    }
+    // `cmpTags` order: position, then length as a signed char; stable.
+    steps.sort_by_key { s => ((s.p + 0x1_0000_0000) << 8) | (s.len.to_u8() ^ 128).to_i64() }
+    if steps.len() == 0 { return steps }
+    let last: u64 = 0
+    let previous = steps[0].p
+    for i in 1..steps.len() {
+        let s = steps[i]
+        if s.p == previous {
+            steps[last].v += s.v
+        } else {
+            last += 1
+            steps[last] = s
+        }
+        previous = s.p
+    }
+    steps.truncate(last + 1)
+    let total: f32 = 0.0
+    for s in mut steps {
+        total += s.v
+        s.v = total
+    }
+    steps
+}
+
+priv fn push_bedgraph_row(mut out: std.bytes.Bytes, chrom: str, start: i64, end: i64, value: f64) {
+    out.push_str(chrom)
+    out.push_byte('\t')
+    out.push_i64(start)
+    out.push_byte('\t')
+    out.push_i64(end)
+    out.push_byte('\t')
+    push_c_fixed(mut out, value, 2)
+    out.push_byte('\n')
+}
+
+/// `ChrTags::printBedGraph` at 1 bp resolution. `reduction < 1` merges steps to
+/// shrink the file, as HOMER does past its default size limit.
+priv fn print_chrom_bedgraph(mut out: std.bytes.Bytes, chrom: str, steps: [CoverageStep], norm: f64,
+    reduction: f64) {
+    if steps.len() == 0 { return }
+    if reduction >= 1.0 {
+        for i in 0..steps.len() - 1 {
+            let v = steps[i].v.to_f64()
+            if v > 0.05 || v < -0.05 {
+                let start = std.num.max(steps[i].p, 1)
+                if start < steps[i + 1].p { push_bedgraph_row(mut out, chrom, start, steps[i + 1].p, v) }
+            }
+        }
+        return
+    }
+    let adjust = norm / reduction
+    let running = (steps[0].v.to_f64() / adjust).abs()
+    let last_value: i64 = 0
+    let last_position = steps[0].p
+    let last_index: u64 = 0
+    for i in 1..steps.len() {
+        running += ((steps[i].v - steps[i - 1].v).to_f64() / norm * reduction).abs()
+        if running.to_i64() <= last_value { continue }
+        if last_position == steps[i].p {
+            last_index = i
+            continue
+        }
+        let start = steps[last_index].p
+        let end = steps[i].p
+        let sum: f32 = 0.0
+        let range: f32 = 0.0
+        for j in last_index..i {
+            let width = (steps[j + 1].p - steps[j].p).to_f32()
+            sum += width * steps[j].v
+            range += width
+        }
+        let average: f32 = if range > 0.0 { sum / range } else { 0.0 }
+        if start < 1 { start = 1 }
+        if (average.to_f64() > 0.05 || average.to_f64() < -0.05) && start < end {
+            push_bedgraph_row(mut out, chrom, start, end, average.to_f64())
+        }
+        last_value = running.to_i64()
+        last_position = steps[i].p
+        last_index = i
+    }
+}
+
+priv fn push_track_line(mut out: std.bytes.Bytes, name: str, color: str) {
+    out.push_str("track type=bedGraph name=\"$name\" description=\"$name\" color=$color ")
+    out.push_str("visibility=full yLineOnOff=on autoScale=on yLineMark=\"0.0\" ")
+    out.push_str("alwaysZero=on graphType=bar maxHeightPixels=128:75:11 ")
+    out.push_str("windowingFunction=maximum smoothingWindow=off\n")
+}
+
+// HOMER takes the track name from the directory: its last `/` field, or the one
+// before a single trailing slash.
+priv fn homer_directory_name(dir: str) -> str {
+    let parts = dir.split("/")
+    let name = parts[parts.len() - 1].clone()
+    if name == "" && parts.len() > 1 { name = parts[parts.len() - 2].clone() }
+    name
+}
+
+/// Run makeUCSCfile; returns HOMER's exit status.
+pub fn make_ucsc_file(args: [str]) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    if args.len() == 0 { return ucsc_usage("") }
+    if args[0].starts_with("-") { return ucsc_usage("!!! First argument should be a <tag directory>") }
+    let options = UcscOptions { directory: args[0].clone() }
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i].clone()
+        if a == "-o" && i + 1 < args.len() && args[i + 1] != "auto" {
+            i += 1
+            options.output = .Some(args[i].clone())
+        } else if a == "-strand" && i + 1 < args.len() && args[i + 1] == "separate" {
+            i += 1
+            options.separate = true
+        } else if a.starts_with("-") {
+            if UCSC_OPTIONS.contains(" $a ") { return unsupported_option("makeUCSCfile", "$a here") }
+            return ucsc_usage("!!! Error in cmd line: $a")
+        }
+        i += 1
+    }
+    if !options.separate { return unsupported_option("makeUCSCfile", "anything but -strand separate") }
+    let dir = options.directory.clone()
+    let tags = open_tag_directory(dir) catch {
+        TagDirectoryInvalid { message } => {
+            std.sys.Stdio.eprintln(message)
+            return 0
+        },
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("$path: ${kind.message()}")
+            return 0
+        },
+    }
+    std.sys.Stdio.eprintln("\n\tVisualization fragment length = ${tags.fragment_length}")
+
+    let out = std.bytes.Bytes.new()
+    let label = std.bytes.Bytes.new()
+    label.push_str(tags.name.clone() ?? homer_directory_name(dir))
+    label.push_str(" Total Tags = ")
+    push_c_sci2(mut label, tags.total_tags)
+    label.push_str(", normalized to ")
+    push_c_sci2(mut label, NORM_TAG_COUNT)
+    let name = std.text.from_utf8_lossy(label.view_of())
+    // HOMER picks a random colour (`srand(time(NULL))`); any three bytes are faithful.
+    let seed = std.hash.crc32(label.view_of()).to_u64() * 2654435761 ^ std.sys.Clock.now()
+    let c1 = (seed >> 16) & 255
+    let c2 = (seed >> 32) & 255
+    let c3 = (seed >> 48) & 255
+
+    // fsize 1e10 / 2 / 6.1 bytes per line.
+    let reduction = 1.0e10 / 2.0 / 6.1 / tags.total_positions.to_f64()
+    let norm = NORM_TAG_COUNT / tags.total_tags
+    let names = tags.chrom_names.view_of()
+    let order = strcmp_sorted(names)
+    std.sys.Stdio.eprintln(if reduction < 1.0 {
+        "\tReduction Ratio set at ${c_fixed(reduction, 6)}"
+    } else {
+        "\tNo need to remove tags to get desired file size"
+    })
+    let forward = std.bytes.Bytes.new()
+    let reverse = std.bytes.Bytes.new()
+    push_track_line(mut forward, "$name + strand", "$c1,$c2,$c3")
+    push_track_line(mut reverse, "$name - strand", "${c1 / 2},${c2 / 2},${c3 / 2}")
+    for c in order {
+        let chrom = tags.chrom(dir, names[c])?
+        std.sys.Stdio.eprintln("\tGenerating bedGraph for ${chrom.name}")
+        let plus = coverage_steps(chrom.tags.view_of(), 0, norm, tags.fragment_length)
+        print_chrom_bedgraph(mut forward, chrom.name, plus.view_of(), norm, reduction)
+        let minus = coverage_steps(chrom.tags.view_of(), 1, norm, tags.fragment_length)
+        print_chrom_bedgraph(mut reverse, chrom.name, minus.view_of(), norm, reduction)
+    }
+    for c in order { std.sys.Stdio.eprintln("\tGenerating reverse strand bedGraph for ${names[c]}") }
+    out.push_bytes(forward.view_of())
+    out.push_bytes(reverse.view_of())
+
+    if options.output is .Some(path) {
+        std.sys.Stdio.eprintln("\tGzipping file $path")
+        let written = try std.sys.Fs.write("$path.gz", std.compress.gzip.compress(out.view_of()))
+        if written is .Err(_) {
+            std.sys.Stdio.eprintln("!!! Could not open $path for writing!!!")
+            return 1
+        }
+    } else {
+        std.sys.Stdio.write_out(out.view_of())?
+    }
+    0
+}

@@ -1,0 +1,63 @@
+namespace bloodhomer
+
+// `TagLibrary::readTagDirectory`: an existing tag directory, HOMER's or ours.
+
+/// `tagInfo.txt` fields later steps use, and the chromosomes that have a tag file.
+pub struct TagDirectory {
+    pub name: Option<str> = .None
+    pub total_positions: u64 = 0
+    pub total_tags: f64 = 0.0
+    pub fragment_length: i64 = -123456789
+    pub chrom_names: Vec<str> = []
+}
+
+/// A tag directory that HOMER would quit on; the message is HOMER's.
+pub struct TagDirectoryInvalid { pub message: str }
+
+pub fn open_tag_directory(dir: str) -> TagDirectory
+    needs { std.sys.Fs } fails { std.sys.IoError, TagDirectoryInvalid } {
+    let info = "$dir/tagInfo.txt"
+    let data = try std.sys.Fs.read(info)
+    let .Ok(bytes) = move data else {
+        fail TagDirectoryInvalid {
+            message: "!!! Could not open tag information file: $info\nProbably not a valid tag directory.  Quitting...",
+        }
+    }
+    let tags = TagDirectory {}
+    let cols: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.bytes.find_byte(bytes.view_of(), at, bytes.len(), '\n')
+        let line = bytes[at..end]
+        at = end + 1
+        split_tabs(line, mut cols)
+        let key = std.text.from_utf8_lossy(line[cols[0].0..cols[0].1])
+        let has_counts = cols.len() > 2
+        if key.starts_with("genome") && (key.starts_with("genome=") || has_counts) {
+            if has_counts {
+                tags.total_positions = std.num.max(scan_c_int(line[cols[1].0..cols[1].1], 0), 0).to_u64()
+                tags.total_tags = scan_c_float(line[cols[2].0..cols[2].1])
+            }
+        } else if key.starts_with("name=") {
+            tags.name = .Some(key[5..].clone())
+        } else if key.starts_with("singleTagFile=true") {
+            fail TagDirectoryInvalid { message: "bloodhomer does not read -single tag directories" }
+        } else if key.starts_with("fragmentLengthEstimate=") {
+            let value = key[23..].clone()
+            tags.fragment_length = if value.starts_with("given") { -12345 }
+                else { scan_c_int(line[cols[0].0 + 23..cols[0].1], tags.fragment_length) }
+        }
+    }
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name.ends_with(".tags.tsv") {
+            tags.chrom_names.push(entry.name[..entry.name.len() - 9].clone())
+        }
+    }
+    tags
+}
+
+/// Load one chromosome of a tag directory.
+pub fn TagDirectory.chrom(t: TagDirectory, dir: str, name: str) -> ChromTags
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    read_tag_file("$dir/$name.tags.tsv", name)?
+}
