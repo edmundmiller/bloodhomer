@@ -1,0 +1,17 @@
+name	Unique Positions	Total Tags
+genome=transcripts.fa	42734	48278.0
+fragmentLengthEstimate=141		
+peakSizeEstimate=315		
+tagsPerBP=0.062673		
+averageTagsPerPosition=1.130		
+medianTagsPerPosition=1		
+averageTagLength=52.614		
+gsizeEstimate=770320		
+averageFragmentGCcontent=0.450		
+chr1	22025	25136.0
+chr2	13781	15529.0
+chr10	3395	3656.0
+chrS	863	1009.0
+chrT	933	1066.0
+scaffold_9	1737	1882.0
+cmd=makeTagDirectory s_tagdir -genome transcripts.fa -checkGC transcripts.bam		

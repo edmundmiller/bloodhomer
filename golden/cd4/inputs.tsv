@@ -1,0 +1,8 @@
+GRCh38_chr21.fa	~/data/nascent-blood/fixtures/genome/GRCh38_chr21.fa	89084e0423c4578c497f0ae8cbbaf36267cda38773de394af947e46b5d045ef6
+uniqmap.GRCh38_chr21.50nt/GRCh38-50nt-uniqmap/GRCh38_chr21.n.uniqmap	~/data/nascent-blood/fixtures/uniqmap/uniqmap.GRCh38_chr21.50nt/GRCh38-50nt-uniqmap/GRCh38_chr21.n.uniqmap	2f0fce92a0338fbdaa556b888ebf7e098b054206f73ff42f74523fb0436791aa
+uniqmap.GRCh38_chr21.50nt/GRCh38-50nt-uniqmap/GRCh38_chr21.p.uniqmap	~/data/nascent-blood/fixtures/uniqmap/uniqmap.GRCh38_chr21.50nt/GRCh38-50nt-uniqmap/GRCh38_chr21.p.uniqmap	7dcd07a20179f67d3206425448703d4838fec6dc6a468bd9d51b2ad6826d4983
+uniqmap.GRCh38_chr21.50nt/GRCh38-50nt-uniqmap/uniqMapStats.txt	~/data/nascent-blood/fixtures/uniqmap/uniqmap.GRCh38_chr21.50nt/GRCh38-50nt-uniqmap/uniqMapStats.txt	2745e9b64b8314017d91b958ccaff1b2bc0083062ce732308fc06a7753adf146
+cd4_REP3.sorted.bam	inputs/cd4_REP3.sorted.bam	c76945f48d312e7b5071bbd1f20c98fddddf98bf3ef1dbf2bcd6c645151ef451
+cd4_REP4.sorted.bam	inputs/cd4_REP4.sorted.bam	af8b04d4a8e64cbf44a62e6f569dfec737133aff7b6e2085d2b9df7053f70921
+cd4_REP1.sorted.bam	inputs/cd4_REP1.sorted.bam	fdbf2c8e19b34c552f5e8f8f27e74badbb42b3eaaa4aed347104df268c439f49
+cd4_REP2.sorted.bam	inputs/cd4_REP2.sorted.bam	6b867330fcd82a3d428669bb7ed9e40e44752fdbc8db792efe0bb8806998e4b7

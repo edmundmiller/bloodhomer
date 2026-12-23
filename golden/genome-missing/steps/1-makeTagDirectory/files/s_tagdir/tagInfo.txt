@@ -1,0 +1,14 @@
+name	Unique Positions	Total Tags
+genome=nope.fa	1092	1200.0
+fragmentLengthEstimate=56		
+peakSizeEstimate=56		
+tagsPerBP=0.211268		
+averageTagsPerPosition=1.099		
+medianTagsPerPosition=1		
+averageTagLength=36.000		
+gsizeEstimate=5680		
+averageFragmentGCcontent=0.000		
+chr1	389	400.0
+chr2	347	400.0
+chr9	356	400.0
+cmd=makeTagDirectory s_tagdir -genome nope.fa -checkGC edges.bam		

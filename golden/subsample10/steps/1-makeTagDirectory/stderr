@@ -1,0 +1,34 @@
+	Custom genome sequence file: GRCh38_chr21.fa
+	Will parse file: cd4_REP1.sub10.bam
+
+	Creating directory: s_tagdir and removing existing *.tags.tsv
+
+	Treating cd4_REP1.sub10.bam as a bam file
+	Reading alignment file cd4_REP1.sub10.bam
+
+	Optimizing tag files...
+	Estimated genome size = 46694183
+	Estimated average read density = 0.000018 per bp
+	Total Tags = 863.0
+	Total Positions = 857
+	Average tag length = 45.2
+	Median tags per position = 1 (ideal: 1)
+	Average tags per position = 1.007
+	Fragment Length Estimate: 243
+	Peak Width Estimate: 0
+		!!! No reliable estimate for peak size
+		Setting Peak width estimate to be equal to fragment length estimate
+	Autocorrelation quality control metrics:
+		Same strand fold enrichment: 2.1
+		Diff strand fold enrichment: 1.7
+		Same / Diff fold enrichment: 5.3
+
+		Guessing sample is ChIP-Seq or unstranded RNA-Seq - autocorrelation looks good.
+
+	Checking GC bias...
+		Current Fragment length estimate: 243
+	Checking Tag/Fragment sequence for bias...
+		chr21
+	Reading whole genome at once...
+	Avg Fragment GC% = 47.34%
+	Avg Expected GC% = 40.70%

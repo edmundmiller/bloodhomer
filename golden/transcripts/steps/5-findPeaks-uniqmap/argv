@@ -1,0 +1,8 @@
+findPeaks
+s_tagdir
+-style
+groseq
+-o
+s-um.peaks.txt
+-uniqmap
+um

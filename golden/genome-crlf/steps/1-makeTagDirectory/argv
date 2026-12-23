@@ -1,0 +1,6 @@
+makeTagDirectory
+s_tagdir
+-genome
+edges-crlf.fa
+-checkGC
+edges.bam

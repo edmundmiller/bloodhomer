@@ -1,0 +1,40 @@
+	Custom genome sequence file: strand-rna.fa
+	Will parse file: strand-rna.bam
+
+	Creating directory: s_tagdir and removing existing *.tags.tsv
+
+	Treating strand-rna.bam as a bam file
+	Reading alignment file strand-rna.bam
+
+	Optimizing tag files...
+	Estimated genome size = 1597
+	Estimated average read density = 2.504696 per bp
+	Total Tags = 4000.0
+	Total Positions = 200
+	Average tag length = 50.0
+	Median tags per position = 20 (ideal: 6)
+	Average tags per position = 20.000
+		!! Might have some clonal amplification in this sample if sonication was used
+		If this is ChIP-Seq using sonicated fragments, consider adding the option "-tbp 6"
+		Ignore if analyzing RNA, MNase, etc. data
+	Fragment Length Estimate: 0
+		!!! No reliable estimate for fragment length
+		!!! PLEASE SET MANUALLY (currently set to 150, edit tagInfo.txt to change)
+	Peak Width Estimate: 0
+		!!! No reliable estimate for peak size
+		Setting Peak width estimate to be equal to fragment length estimate
+	Autocorrelation quality control metrics:
+		Same strand fold enrichment: 23.8
+		Diff strand fold enrichment: 1.0
+		Same / Diff fold enrichment: 1.0
+
+		Guessing sample is ChIP-Seq - uneven enrichment between same strand and
+		different strands - may have problems such as clonal amplification.
+
+	Checking GC bias...
+		Current Fragment length estimate: 150
+	Checking Tag/Fragment sequence for bias...
+		chr1
+	Reading whole genome at once...
+	Avg Fragment GC% = 44.16%
+	Avg Expected GC% = 44.56%

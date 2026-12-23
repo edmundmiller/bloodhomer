@@ -1,0 +1,13 @@
+name	Unique Positions	Total Tags
+genome=pair-cap.fa	52500	52500.0
+fragmentLengthEstimate=150		
+peakSizeEstimate=150		
+tagsPerBP=6.915174		
+averageTagsPerPosition=1.000		
+medianTagsPerPosition=1		
+averageTagLength=26.038		
+gsizeEstimate=7592		
+averageFragmentGCcontent=0.448		
+chr1	52000	52000.0
+chr2	500	500.0
+cmd=makeTagDirectory s_tagdir -genome pair-cap.fa -checkGC pair-cap.bam		

@@ -1,0 +1,83 @@
+#!/bin/bash
+# parity.sh [case ...]: replay golden/ with bloodhomer and compare every stdout, stderr,
+# exit status, output file and file list with HOMER's. No Docker needed.
+# Env: BLOODHOMER  binary to test (default: build one into a temp dir)
+#      DATA        root of the d0-data fixtures (default ~/data/nascent-blood)
+# Masks (golden/README.md): random track `color=R,G,B`; HOMER's usage and genome-list
+# text; Perl's "isn't numeric" warnings.
+set -uo pipefail
+pkg=$(cd "$(dirname "$0")/.." && pwd)
+golden=$pkg/golden
+data=${DATA:-$HOME/data/nascent-blood}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bloodhomer-parity.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+bin=${BLOODHOMER:-}
+if [ -z "$bin" ]; then
+  bin=$tmp/bloodhomer
+  (cd "$pkg" && blood build bloodhomer.main -o "$bin" >&2) || exit 2
+fi
+bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
+mkdir "$tmp/tools"
+for t in makeTagDirectory makeUCSCfile findPeaks pos2bed.pl; do ln -s "$bin" "$tmp/tools/$t"; done
+
+if command -v sha256sum >/dev/null; then sha() { sha256sum < "$1" | cut -d' ' -f1; }
+else sha() { shasum -a 256 < "$1" | cut -d' ' -f1; }; fi
+
+fail=0
+report() { # report <ok:0|1> <label>
+  if [ "$1" -eq 0 ]; then echo "PASS $2"; else echo "FAIL $2"; fail=$((fail + 1)); fi
+}
+mask_color() { sed -E 's/color=[0-9]+,[0-9]+,[0-9]+/color=X/'; }
+mask_usage() { awk '/^\tUsage:|Available Genomes:/ { exit } /^Argument .* isn.t numeric/ { next } { print }'; }
+
+cases=("$@")
+if [ ${#cases[@]} -eq 0 ]; then
+  for d in "$golden"/*/; do d=$(basename "$d"); [ "$d" = inputs ] || cases+=("$d"); done
+fi
+
+for c in "${cases[@]}"; do
+  work=$tmp/work/$c
+  mkdir -p "$work"
+  missing=0
+  while IFS=$'\t' read -r target source sum; do
+    mkdir -p "$(dirname "$work/$target")"
+    case $source in
+      "~/data/nascent-blood/"*) src=$data/${source#"~/data/nascent-blood/"}; how="ln -s" ;;
+      *) src=$golden/$source; how=cp ;;
+    esac
+    if [ ! -f "$src" ] || [ "$(sha "$src")" != "$sum" ]; then
+      echo "FAIL $c input $source is missing or changed"
+      missing=1
+      continue
+    fi
+    $how "$src" "$work/$target"
+  done < "$golden/$c/inputs.tsv"
+  if [ $missing -ne 0 ]; then fail=$((fail + 1)); continue; fi
+
+  for step in "$golden/$c"/steps/*/; do
+    step=${step%/}
+    s=$c/$(basename "$step")
+    argv=()
+    while IFS= read -r a; do argv+=("$a"); done < "$step/argv"
+    (cd "$work" && PATH="$tmp/tools:/usr/bin:/bin" "${argv[@]}") > "$tmp/stdout" 2> "$tmp/stderr"
+    status=$?
+    [ "$status" = "$(cat "$step/exit")" ]; report $? "$s exit=$status"
+    cmp -s "$tmp/stdout" "$step/stdout"; report $? "$s stdout"
+    cmp -s <(mask_usage < "$tmp/stderr") <(mask_usage < "$step/stderr"); report $? "$s stderr"
+    if [ -d "$step/files" ]; then
+      while IFS= read -r f; do
+        rel=${f#"$step/files/"}
+        case $rel in
+          *.gz.content)
+            out=${rel%.content}
+            cmp -s <(gzip -dc "$work/$out" 2>/dev/null | mask_color) <(mask_color < "$f"); report $? "$s $out" ;;
+          *) cmp -s "$work/$rel" "$f"; report $? "$s $rel" ;;
+        esac
+      done < <(find "$step/files" -type f | LC_ALL=C sort)
+    fi
+    cmp -s <(cd "$work" && find . \( -type f -o -type l \) | sed 's|^\./||' | LC_ALL=C sort) "$step/tree"
+    report $? "$s file-list"
+  done
+done
+echo "$fail failure(s)"
+[ $fail -eq 0 ]

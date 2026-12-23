@@ -1,0 +1,37 @@
+	Custom genome sequence file: pair-cap.fa
+	Will parse file: pair-cap.bam
+
+	Creating directory: s_tagdir and removing existing *.tags.tsv
+
+	Treating pair-cap.bam as a bam file
+	Reading alignment file pair-cap.bam
+
+	Optimizing tag files...
+	Estimated genome size = 7592
+	Estimated average read density = 6.915174 per bp
+	Total Tags = 52500.0
+	Total Positions = 52500
+	Average tag length = 26.0
+	Median tags per position = 1 (ideal: 14)
+	Average tags per position = 1.000
+	Fragment Length Estimate: 0
+		!!! No reliable estimate for fragment length
+		!!! PLEASE SET MANUALLY (currently set to 150, edit tagInfo.txt to change)
+	Peak Width Estimate: 0
+		!!! No reliable estimate for peak size
+		Setting Peak width estimate to be equal to fragment length estimate
+	Autocorrelation quality control metrics:
+		Same strand fold enrichment: 1.4
+		Diff strand fold enrichment: 1.4
+		Same / Diff fold enrichment: 1.0
+
+		Guessing sample is ChIP-Seq - may have low enrichment with lots of background
+
+	Checking GC bias...
+		Current Fragment length estimate: 150
+	Checking Tag/Fragment sequence for bias...
+		chr1
+	Reading whole genome at once...
+		chr2
+	Avg Fragment GC% = 44.78%
+	Avg Expected GC% = 44.42%

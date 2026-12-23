@@ -1,0 +1,9 @@
+Argument "+" isn't numeric in addition (+) at /opt/conda/bin/pos2bed.pl line 107, <IN> line 6.
+Argument "" isn't numeric in subtraction (-) at /opt/conda/bin/pos2bed.pl line 93, <IN> line 9.
+Argument "." isn't numeric in subtraction (-) at /opt/conda/bin/pos2bed.pl line 93, <IN> line 16.
+Argument "ee" isn't numeric in addition (+) at /opt/conda/bin/pos2bed.pl line 107, <IN> line 16.
+Argument "+-" isn't numeric in addition (+) at /opt/conda/bin/pos2bed.pl line 107, <IN> line 18.
+Argument "200abc" isn't numeric in numeric lt (<) at /opt/conda/bin/pos2bed.pl line 113, <IN> line 18.
+
+	Converted 15 peaks total
+

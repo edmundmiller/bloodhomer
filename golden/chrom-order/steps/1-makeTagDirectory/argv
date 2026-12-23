@@ -1,0 +1,6 @@
+makeTagDirectory
+s_tagdir
+-genome
+chrom-order.fa
+-checkGC
+chrom-order.bam

@@ -1,0 +1,13 @@
+name	Unique Positions	Total Tags
+genome=records.fa	60	68.5
+fragmentLengthEstimate=394		
+peakSizeEstimate=394		
+tagsPerBP=0.008563		
+averageTagsPerPosition=1.117		
+medianTagsPerPosition=1		
+averageTagLength=67.299		
+gsizeEstimate=8000		
+averageFragmentGCcontent=0.461		
+chr1	57	63.0
+chr2	3	5.5
+cmd=makeTagDirectory s_tagdir -genome records.fa -checkGC records.bam		

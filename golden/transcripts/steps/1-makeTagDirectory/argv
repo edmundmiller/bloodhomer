@@ -1,0 +1,6 @@
+makeTagDirectory
+s_tagdir
+-genome
+transcripts.fa
+-checkGC
+transcripts.bam

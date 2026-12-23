@@ -1,0 +1,6 @@
+makeTagDirectory
+s_tagdir
+-genome
+strand-rna.fa
+-checkGC
+strand-rna.bam

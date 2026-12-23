@@ -1,0 +1,43 @@
+# HOMER Nascent RNA (GroSeq) transcripts
+# Transcript finding parameters:
+# tag directory = s_tagdir
+#
+# total transcripts = 21
+# transcripts found separately for each strand
+# fragment length = 150
+# Total tags = 31640.0
+# maximum tags considered per bp = no limit
+# TSS region size = 250
+# minimum transcript body resolution = 1000
+# maximum transcript body resolution = 10000
+# transcript body size tag threshold = 25.0
+# transcript body size tag threshold confidence p-value = 0.00001000
+# initiation fold change threshold =  4.000
+# transcript body fold change threshold =  4.000
+# transcript termination fold change threshold =  10.000
+#
+# cmd = findPeaks s_tagdir -style groseq -o s.peaks.txt
+#
+# Column Headers:
+#PeakID	chr	start	end	strand	Initial read depth	length (bp)	
+chr1	24909	50071	chr1-1-1	1	-
+chr2	24909	50071	chr2-1-1	1	-
+chr10	24909	50071	chr10-1-1	1	-
+chrX	24909	50071	chrX-1-1	1	-
+chrM	24909	50071	chrM-1-1	1	-
+KI270442.1	24909	50071	KI270442.1-1-1	1	-
+scaffold_9	24909	50071	scaffold_9-1-1	1	-
+chr1	2999	20139	chr1-1-0	1	+
+chr2	2999	20139	chr2-1-0	1	+
+chr10	2999	20139	chr10-1-0	1	+
+chrX	2999	20139	chrX-1-0	1	+
+chrM	2999	20139	chrM-1-0	1	+
+KI270442.1	2999	20139	KI270442.1-1-0	1	+
+scaffold_9	2999	20139	scaffold_9-1-0	1	+
+chr1	52003	55149	chr1-2-0	1	+
+chr2	52003	55149	chr2-2-0	1	+
+chr10	52003	55149	chr10-2-0	1	+
+chrX	52003	55149	chrX-2-0	1	+
+chrM	52003	55149	chrM-2-0	1	+
+KI270442.1	52003	55149	KI270442.1-2-0	1	+
+scaffold_9	52003	55149	scaffold_9-2-0	1	+

@@ -1,0 +1,6 @@
+makeUCSCfile
+cd4_tagdir
+-o
+cd4.bedGraph
+-strand
+separate

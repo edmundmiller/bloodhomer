@@ -1,0 +1,18 @@
+name	Unique Positions	Total Tags
+genome=ties.fa	29050	31640.0
+fragmentLengthEstimate=75		
+peakSizeEstimate=75		
+tagsPerBP=0.077770		
+averageTagsPerPosition=1.089		
+medianTagsPerPosition=1		
+averageTagLength=52.525		
+gsizeEstimate=406840		
+averageFragmentGCcontent=0.440		
+chr1	4150	4520.0
+chr2	4150	4520.0
+chr10	4150	4520.0
+chrX	4150	4520.0
+chrM	4150	4520.0
+KI270442.1	4150	4520.0
+scaffold_9	4150	4520.0
+cmd=makeTagDirectory s_tagdir -genome ties.fa -checkGC ties.bam		

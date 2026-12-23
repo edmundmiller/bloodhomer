@@ -1,0 +1,6 @@
+makeUCSCfile
+jurkat_tagdir
+-o
+jurkat.bedGraph
+-strand
+separate

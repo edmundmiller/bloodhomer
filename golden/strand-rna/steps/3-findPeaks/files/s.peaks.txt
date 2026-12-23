@@ -1,0 +1,23 @@
+# HOMER Nascent RNA (GroSeq) transcripts
+# Transcript finding parameters:
+# tag directory = s_tagdir
+#
+# total transcripts = 1
+# transcripts found separately for each strand
+# fragment length = 150
+# Total tags = 4000.0
+# maximum tags considered per bp = no limit
+# TSS region size = 250
+# minimum transcript body resolution = 1000
+# maximum transcript body resolution = 10000
+# transcript body size tag threshold = 25.0
+# transcript body size tag threshold confidence p-value = 0.00001000
+# initiation fold change threshold =  4.000
+# transcript body fold change threshold =  4.000
+# transcript termination fold change threshold =  10.000
+#
+# cmd = findPeaks s_tagdir -style groseq -o s.peaks.txt
+#
+# Column Headers:
+#PeakID	chr	start	end	strand	Initial read depth	length (bp)	
+chr1-1-0	chr1	1000	1597	+	4.00	747.000

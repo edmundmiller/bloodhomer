@@ -1,0 +1,6 @@
+findPeaks
+s_tagdir
+-style
+groseq
+-o
+s.peaks.txt

@@ -1,0 +1,34 @@
+name	Unique Positions	Total Tags
+genome=chrom-order.fa	688	690.0
+fragmentLengthEstimate=177		
+peakSizeEstimate=177		
+tagsPerBP=0.016715		
+averageTagsPerPosition=1.003		
+medianTagsPerPosition=1		
+averageTagLength=50.000		
+gsizeEstimate=41281		
+averageFragmentGCcontent=0.446		
+chr1	30	30.0
+chr1_random	30	30.0
+chr2	30	30.0
+chr2L	29	30.0
+chr2R	30	30.0
+chr10	30	30.0
+chr22	29	30.0
+chrIV	30	30.0
+chrX	30	30.0
+chrY	30	30.0
+chrM	30	30.0
+chrMT	30	30.0
+chrUn	30	30.0
+genome	30	30.0
+null	30	30.0
+GL000220.1	30	30.0
+KI270442.1	30	30.0
+Zebra	30	30.0
+chr	30	30.0
+chr01	30	30.0
+chr101	30	30.0
+chr3_alt	30	30.0
+scaffold_9	30	30.0
+cmd=makeTagDirectory s_tagdir -genome chrom-order.fa -checkGC chrom-order.bam		

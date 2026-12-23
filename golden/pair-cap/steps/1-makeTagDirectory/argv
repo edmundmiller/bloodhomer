@@ -1,0 +1,6 @@
+makeTagDirectory
+s_tagdir
+-genome
+pair-cap.fa
+-checkGC
+pair-cap.bam

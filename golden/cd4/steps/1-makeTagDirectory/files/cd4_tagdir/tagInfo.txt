@@ -1,0 +1,12 @@
+name	Unique Positions	Total Tags
+genome=GRCh38_chr21.fa	32092	35541.0
+fragmentLengthEstimate=458		
+peakSizeEstimate=458		
+tagsPerBP=0.000761		
+averageTagsPerPosition=1.107		
+medianTagsPerPosition=1		
+averageTagLength=44.997		
+gsizeEstimate=46699452		
+averageFragmentGCcontent=0.466		
+chr21	32092	35541.0
+cmd=makeTagDirectory cd4_tagdir -genome GRCh38_chr21.fa -checkGC cd4_REP3.sorted.bam cd4_REP4.sorted.bam cd4_REP1.sorted.bam cd4_REP2.sorted.bam		

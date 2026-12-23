@@ -1,0 +1,6 @@
+makeUCSCfile
+s_tagdir
+-o
+s.bedGraph
+-strand
+separate

@@ -1,0 +1,17 @@
+# a comment	with tab
+#another
+chr1	99	200	id1	1	+
+chr1	99	200	id2	5	-
+chr1	0	200	id3	100000	-
+chr1	0	0	id4	0	+
+chr1	0	0	id5	-3	-
+chr1	0	200	id7	3	+
+chr1	9	20	id10	0	+
+chr1	9	20	id11	1	+
+chr1	1.5	020	id12	7	+
+chr1	0	20	id13	Inf	+
+chr1	0	20	id14	0	+
+chr1	1e+20	2e20	id15	1.23456789012346e+17	+
+chr1	99.000001	200abc	id16	0	+
+chr1	6	9	id17	0	+
+chr1	11	30	id18	1	+

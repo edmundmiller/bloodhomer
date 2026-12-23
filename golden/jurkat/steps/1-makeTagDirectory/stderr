@@ -1,0 +1,39 @@
+	Custom genome sequence file: GRCh38_chr21.fa
+	Will parse file: jurkat_REP1.sorted.bam
+	Will parse file: jurkat_REP2.sorted.bam
+
+	Creating directory: jurkat_tagdir and removing existing *.tags.tsv
+
+	Treating jurkat_REP1.sorted.bam as a bam file
+	Reading alignment file jurkat_REP1.sorted.bam
+
+	Treating jurkat_REP2.sorted.bam as a bam file
+	Reading alignment file jurkat_REP2.sorted.bam
+
+	Optimizing tag files...
+	Estimated genome size = 46698685
+	Estimated average read density = 0.000261 per bp
+	Total Tags = 12194.0
+	Total Positions = 10462
+	Average tag length = 45.4
+	Median tags per position = 1 (ideal: 1)
+	Average tags per position = 1.166
+	Fragment Length Estimate: 212
+	Peak Width Estimate: 10
+		!!! No reliable estimate for peak size
+		Setting Peak width estimate to be equal to fragment length estimate
+	Autocorrelation quality control metrics:
+		Same strand fold enrichment: 4.5
+		Diff strand fold enrichment: 2.1
+		Same / Diff fold enrichment: 10.6
+
+		Guessing sample is strand specific RNA-Seq
+		Setting fragment length estimate to 75, edit tagInfo.txt to change
+
+	Checking GC bias...
+		Current Fragment length estimate: 75
+	Checking Tag/Fragment sequence for bias...
+		chr21
+	Reading whole genome at once...
+	Avg Fragment GC% = 48.47%
+	Avg Expected GC% = 40.15%

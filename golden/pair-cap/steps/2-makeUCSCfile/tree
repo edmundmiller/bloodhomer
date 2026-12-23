@@ -1,0 +1,13 @@
+pair-cap.bam
+pair-cap.fa
+s.bedGraph.gz
+s_tagdir/chr1.tags.tsv
+s_tagdir/chr2.tags.tsv
+s_tagdir/genomeGCcontent.txt
+s_tagdir/tagAutocorrelation.txt
+s_tagdir/tagCountDistribution.txt
+s_tagdir/tagFreq.txt
+s_tagdir/tagFreqUniq.txt
+s_tagdir/tagGCcontent.txt
+s_tagdir/tagInfo.txt
+s_tagdir/tagLengthDistribution.txt

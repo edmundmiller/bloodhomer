@@ -1,0 +1,4 @@
+edges.fa	inputs/edges.fa	1ba98591a57376512f6fcaad09bafc0b9169ef4b499332c4d56f8d6a2964303a
+edges.bam	inputs/edges.bam	7b5696265ddcbdddbae72170d205c5ac1ddb8dbefd9003aa700a43c1859b384c
+s_tagdir/chrZ.tags.tsv	inputs/pos2bed.peaks.txt	05a8071bf010d4bef6ebf15e501edd7e9db993b6e30c89fecaecc69cedf338b1
+s_tagdir/keep.txt	inputs/pos2bed.peaks.txt	05a8071bf010d4bef6ebf15e501edd7e9db993b6e30c89fecaecc69cedf338b1

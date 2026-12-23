@@ -1,0 +1,56 @@
+	Custom genome sequence file: chrom-order.fa
+	Will parse file: chrom-order.bam
+
+	Creating directory: s_tagdir and removing existing *.tags.tsv
+
+	Treating chrom-order.bam as a bam file
+	Reading alignment file chrom-order.bam
+
+	Optimizing tag files...
+	Estimated genome size = 41281
+	Estimated average read density = 0.016715 per bp
+	Total Tags = 690.0
+	Total Positions = 688
+	Average tag length = 50.0
+	Median tags per position = 1 (ideal: 1)
+	Average tags per position = 1.003
+	Fragment Length Estimate: 177
+	Peak Width Estimate: 14
+		!!! No reliable estimate for peak size
+		Setting Peak width estimate to be equal to fragment length estimate
+	Autocorrelation quality control metrics:
+		Same strand fold enrichment: 2.4
+		Diff strand fold enrichment: 2.5
+		Same / Diff fold enrichment: 0.9
+
+		Guessing sample is ChIP-Seq or unstranded RNA-Seq - autocorrelation looks good.
+
+	Checking GC bias...
+		Current Fragment length estimate: 177
+	Checking Tag/Fragment sequence for bias...
+		chr1
+	Reading whole genome at once...
+		chr1_random
+		chr2
+		chr2L
+		chr2R
+		chr10
+		chr22
+		chrIV
+		chrX
+		chrY
+		chrM
+		chrMT
+		chrUn
+		genome
+		null
+		GL000220.1
+		KI270442.1
+		Zebra
+		chr
+		chr01
+		chr101
+		chr3_alt
+		scaffold_9
+	Avg Fragment GC% = 44.56%
+	Avg Expected GC% = 44.64%

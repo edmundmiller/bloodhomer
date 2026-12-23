@@ -1,0 +1,6 @@
+makeTagDirectory
+s_tagdir
+-genome
+GRCh38_chr21.fa
+-checkGC
+cd4_REP1.reverse.bam

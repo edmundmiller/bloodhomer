@@ -1,0 +1,18 @@
+
+	Visualization fragment length = 75
+	No need to remove tags to get desired file size
+	Generating bedGraph for KI270442.1
+	Generating bedGraph for chr1
+	Generating bedGraph for chr10
+	Generating bedGraph for chr2
+	Generating bedGraph for chrM
+	Generating bedGraph for chrX
+	Generating bedGraph for scaffold_9
+	Generating reverse strand bedGraph for KI270442.1
+	Generating reverse strand bedGraph for chr1
+	Generating reverse strand bedGraph for chr10
+	Generating reverse strand bedGraph for chr2
+	Generating reverse strand bedGraph for chrM
+	Generating reverse strand bedGraph for chrX
+	Generating reverse strand bedGraph for scaffold_9
+	Gzipping file s.bedGraph

@@ -1,0 +1,6 @@
+Tags per tag position (Median = 1, tags per genomic bp = 0.211)	Fraction of Positions
+0	0.000000
+1	0.908425
+2	0.085165
+3	0.005495
+4	0.000916

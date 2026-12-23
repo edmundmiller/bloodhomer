@@ -1,0 +1,7 @@
+makeTagDirectory
+jurkat_tagdir
+-genome
+GRCh38_chr21.fa
+-checkGC
+jurkat_REP1.sorted.bam
+jurkat_REP2.sorted.bam

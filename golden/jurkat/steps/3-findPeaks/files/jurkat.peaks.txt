@@ -1,0 +1,26 @@
+# HOMER Nascent RNA (GroSeq) transcripts
+# Transcript finding parameters:
+# tag directory = jurkat_tagdir
+#
+# total transcripts = 4
+# transcripts found separately for each strand
+# fragment length = 150
+# Total tags = 12194.0
+# maximum tags considered per bp = no limit
+# TSS region size = 250
+# minimum transcript body resolution = 1000
+# maximum transcript body resolution = 10000
+# transcript body size tag threshold = 25.0
+# transcript body size tag threshold confidence p-value = 0.00001000
+# initiation fold change threshold =  4.000
+# transcript body fold change threshold =  4.000
+# transcript termination fold change threshold =  10.000
+#
+# cmd = findPeaks jurkat_tagdir -style groseq -o jurkat.peaks.txt
+#
+# Column Headers:
+#PeakID	chr	start	end	strand	Initial read depth	length (bp)	
+chr21-2-0	chr21	23281850	23282038	+	1.89	188.000
+chr21-1-0	chr21	17454622	17455196	+	0.565	574.000
+chr21-11-1	chr21	8441060	8441250	-	0.490	190.000
+chr21-14-1	chr21	8433720	8434225	-	0.286	505.000

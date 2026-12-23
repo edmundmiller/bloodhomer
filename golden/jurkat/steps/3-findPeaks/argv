@@ -1,0 +1,6 @@
+findPeaks
+jurkat_tagdir
+-style
+groseq
+-o
+jurkat.peaks.txt

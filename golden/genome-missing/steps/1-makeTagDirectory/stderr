@@ -1,0 +1,38 @@
+	Custom genome sequence directory: nope.fa
+	Will parse file: edges.bam
+
+	Creating directory: s_tagdir and removing existing *.tags.tsv
+
+	Treating edges.bam as a bam file
+	Reading alignment file edges.bam
+
+	Optimizing tag files...
+	Estimated genome size = 5680
+	Estimated average read density = 0.211268 per bp
+	Total Tags = 1200.0
+	Total Positions = 1092
+	Average tag length = 36.0
+	Median tags per position = 1 (ideal: 1)
+	Average tags per position = 1.099
+	Fragment Length Estimate: 56
+	Peak Width Estimate: 9
+		!!! No reliable estimate for peak size
+		Setting Peak width estimate to be equal to fragment length estimate
+	Autocorrelation quality control metrics:
+		Same strand fold enrichment: 4.1
+		Diff strand fold enrichment: 4.2
+		Same / Diff fold enrichment: 1.0
+
+		Guessing sample is ChIP-Seq or unstranded RNA-Seq - autocorrelation looks good.
+
+	Checking GC bias...
+		Current Fragment length estimate: 56
+	Checking Tag/Fragment sequence for bias...
+		chr1
+Couldn't open a sequence file for "chr1" (nope.fa/genome.fa.masked)
+		chr2
+Couldn't open a sequence file for "chr2" (nope.fa/genome.fa.masked)
+		chr9
+Couldn't open a sequence file for "chr9" (nope.fa/genome.fa.masked)
+	Avg Fragment GC% = 0.00%
+	Avg Expected GC% = 0.00%

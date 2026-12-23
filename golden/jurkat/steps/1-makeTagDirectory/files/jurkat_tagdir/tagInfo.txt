@@ -1,0 +1,12 @@
+name	Unique Positions	Total Tags
+genome=GRCh38_chr21.fa	10462	12194.0
+fragmentLengthEstimate=75		
+peakSizeEstimate=75		
+tagsPerBP=0.000261		
+averageTagsPerPosition=1.166		
+medianTagsPerPosition=1		
+averageTagLength=45.382		
+gsizeEstimate=46698685		
+averageFragmentGCcontent=0.485		
+chr21	10462	12194.0
+cmd=makeTagDirectory jurkat_tagdir -genome GRCh38_chr21.fa -checkGC jurkat_REP1.sorted.bam jurkat_REP2.sorted.bam		

@@ -1,0 +1,37 @@
+	Custom genome sequence file: transcripts.fa
+	Will parse file: transcripts.bam
+
+	Creating directory: s_tagdir and removing existing *.tags.tsv
+
+	Treating transcripts.bam as a bam file
+	Reading alignment file transcripts.bam
+
+	Optimizing tag files...
+	Estimated genome size = 770320
+	Estimated average read density = 0.062673 per bp
+	Total Tags = 48278.0
+	Total Positions = 42734
+	Average tag length = 52.6
+	Median tags per position = 1 (ideal: 1)
+	Average tags per position = 1.130
+	Fragment Length Estimate: 141
+	Peak Width Estimate: 315
+	Autocorrelation quality control metrics:
+		Same strand fold enrichment: 1.7
+		Diff strand fold enrichment: 2.0
+		Same / Diff fold enrichment: 7.1
+
+		Guessing sample is ChIP-Seq or unstranded RNA-Seq - autocorrelation looks good.
+
+	Checking GC bias...
+		Current Fragment length estimate: 141
+	Checking Tag/Fragment sequence for bias...
+		chr1
+	Reading whole genome at once...
+		chr2
+		chr10
+		chrS
+		chrT
+		scaffold_9
+	Avg Fragment GC% = 44.95%
+	Avg Expected GC% = 44.83%

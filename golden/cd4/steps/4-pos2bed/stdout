@@ -1,0 +1,55 @@
+# HOMER Nascent RNA (GroSeq) transcripts
+# Transcript finding parameters:
+# tag directory = cd4_tagdir
+#
+# total transcripts = 33
+# transcripts found separately for each strand
+# fragment length = 150
+# Total tags = 35541.0
+# maximum tags considered per bp = no limit
+# TSS region size = 250
+# minimum transcript body resolution = 1000
+# maximum transcript body resolution = 10000
+# transcript body size tag threshold = 25.0
+# transcript body size tag threshold confidence p-value = 0.00001000
+# initiation fold change threshold =  4.000
+# transcript body fold change threshold =  4.000
+# transcript termination fold change threshold =  10.000
+#
+# cmd = findPeaks cd4_tagdir -style groseq -o cd4.peaks.txt
+#
+# Column Headers:
+#PeakID	chr	start	end	strand	Initial read depth	length (bp)	
+chr21	23281850	23282015	chr21-9-0	1	+
+chr21	17454798	17454982	chr21-6-0	1	+
+chr21	8441061	8441251	chr21-73-1	1	-
+chr21	28992738	28993040	chr21-17-0	1	+
+chr21	8434022	8434223	chr21-77-1	1	-
+chr21	39349309	39349792	chr21-20-1	1	-
+chr21	29018958	29019460	chr21-60-1	1	-
+chr21	33542184	33543324	chr21-42-1	1	-
+chr21	36297969	36298436	chr21-39-0	1	+
+chr21	25734740	25735256	chr21-12-0	1	+
+chr21	42879457	42879939	chr21-14-1	1	-
+chr21	33542531	33543025	chr21-29-0	1	+
+chr21	44339024	44339718	chr21-10-1	1	-
+chr21	33324795	33325687	chr21-46-1	1	-
+chr21	35048060	35049395	chr21-36-0	1	+
+chr21	36379801	36382533	chr21-32-1	1	-
+chr21	29024343	29025174	chr21-20-0	1	+
+chr21	42062383	42063164	chr21-15-1	1	-
+chr21	39074949	39075498	chr21-23-1	1	-
+chr21	33641664	33642316	chr21-31-0	1	+
+chr21	33931054	33932349	chr21-40-1	1	-
+chr21	33947909	33949552	chr21-39-1	1	-
+chr21	46634897	46637226	chr21-70-0	1	+
+chr21	45550475	45551106	chr21-6-1	1	-
+chr21	46635635	46637184	chr21-2-1	1	-
+chr21	33360439	33362322	chr21-45-1	1	-
+chr21	18857623	18858441	chr21-69-1	1	-
+chr21	37482272	37483197	chr21-27-1	1	-
+chr21	42878577	42879703	chr21-56-0	1	+
+chr21	6369059	6370096	chr21-2-0	1	+
+chr21	36319601	36321289	chr21-40-0	1	+
+chr21	41457045	41462380	chr21-16-1	1	-
+chr21	37562620	37564073	chr21-44-0	1	+

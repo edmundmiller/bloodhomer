@@ -1,0 +1,8 @@
+findPeaks
+cd4_tagdir
+-style
+groseq
+-o
+cd4-uniqmap.GRCh38_chr21.peaks.txt
+-uniqmap
+uniqmap.GRCh38_chr21.50nt

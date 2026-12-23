@@ -1,0 +1,6 @@
+makeTagDirectory
+s_tagdir
+-genome
+ties.fa
+-checkGC
+ties.bam

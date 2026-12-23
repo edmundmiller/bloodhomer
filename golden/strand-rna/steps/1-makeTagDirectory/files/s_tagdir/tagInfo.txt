@@ -1,0 +1,12 @@
+name	Unique Positions	Total Tags
+genome=strand-rna.fa	200	4000.0
+fragmentLengthEstimate=150		
+peakSizeEstimate=150		
+tagsPerBP=2.504696		
+averageTagsPerPosition=20.000		
+medianTagsPerPosition=20		
+averageTagLength=50.000		
+gsizeEstimate=1597		
+averageFragmentGCcontent=0.442		
+chr1	200	4000.0
+cmd=makeTagDirectory s_tagdir -genome strand-rna.fa -checkGC strand-rna.bam		

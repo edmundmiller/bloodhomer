@@ -1,0 +1,6 @@
+findPeaks
+cd4_tagdir
+-style
+groseq
+-o
+cd4.peaks.txt

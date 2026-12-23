@@ -1,0 +1,126 @@
+namespace bloodhomer
+
+// HOMER 4.11.1 behaviors that look like bugs and must be kept. Expected values were
+// taken from the container's outputs (golden/) or from C/Perl semantics.
+
+priv fn cigar_offset(ops: str, lengths: [u64], reverse: bool) -> (i64, i64) {
+    let cigar = HomerCigar {}
+    for i in 0..ops.len() { cigar.push(ops.byte(i), lengths[i]) }
+    cigar.five_prime(reverse)
+}
+
+test "soft clips, hard clips and X shift the recorded 5' end as HOMER does" {
+    // A leading soft clip moves the start left of the alignment.
+    assert cigar_offset("SM", [5u64, 45], false) == (-5, 45)
+    // A leading hard clip counts as a gap and moves it right.
+    assert cigar_offset("HM", [5u64, 45], false) == (5, 45)
+    // `X` splits the alignment, `=` does not: only the first block is the forward length.
+    assert cigar_offset("=X=", [20u64, 1, 29], false) == (0, 20)
+    assert cigar_offset("=X=", [20u64, 1, 29], true) == (49, 29)
+    // Splicing: the reverse read reports its last block.
+    assert cigar_offset("MNM", [10u64, 100, 40], true) == (149, 40)
+    // No aligned base at all.
+    assert cigar_offset("S", [50u64], false) == (-1, 0)
+}
+
+test "numbers print as glibc printf does" {
+    let out = std.bytes.Bytes.new()
+    push_c_fixed(mut out, 0.125, 2)
+    out.push_byte(' ')
+    push_c_fixed(mut out, 0.0 / 0.0, 6)
+    out.push_byte(' ')
+    push_c_sci2(mut out, 10000000.0)
+    out.push_byte(' ')
+    push_c_sci2(mut out, 12350.0)
+    out.push_byte(' ')
+    push_c_sci2(mut out, 12250.0)
+    out.push_byte(' ')
+    push_c_sci2(mut out, 9999999.0)
+    assert out.to_str()? == "0.12 -nan 1.00e+07 1.24e+04 1.22e+04 1.00e+07"
+}
+
+test "chromosomes sort by HOMER's table first, then bytes" {
+    let names: Vec<str> = ["scaffold_9", "chrM", "chr10", "chr101", "chrX", "chr2", "chr1_random", "chr1",
+        "genome", "chr01", "Zebra"]
+    let sorted: Vec<str> = [names[i].clone() for i in homer_chrom_sorted(names.view_of())]
+    assert std.text.join(sorted, " ") == "chr1 chr1_random chr2 chr10 chrX chrM genome Zebra chr01 chr101 scaffold_9"
+}
+
+test "tags merge only at equal position, strand and length, ordered by signed length" {
+    let tags: Vec<Tag> = [
+        Tag { p: 7, len: 50, v: 1.0, d: 0 }, Tag { p: 7, len: 150, v: 1.0, d: 0 },
+        Tag { p: 7, len: 50, v: 0.5, d: 0 }, Tag { p: 7, len: 127, v: 1.0, d: 0 },
+        Tag { p: 3, len: 50, v: 1.0, d: 1 },
+    ]
+    merge_tags(mut tags)
+    let out = std.bytes.Bytes.new()
+    for t in tags { push_tag_line(mut out, "", "chr1", t) }
+    assert out.to_str()? == "\tchr1\t3\t1\t1.0\t50\n\tchr1\t7\t0\t1.0\t150\n\tchr1\t7\t0\t1.5\t50\n\tchr1\t7\t0\t1.0\t127\n"
+}
+
+priv fn bed_of(line: str) -> str fails { std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    pos2bed_line(mut out, std.bytes.of_str(line).view_of())
+    out.to_str()?
+}
+
+test "pos2bed keeps Perl's number handling" {
+    assert bed_of("a\tchr1\t100\t200\t+\t5.5")? == "chr1\t99\t200\ta\t1\t+\n"
+    assert bed_of("a\tchr1\t0\t-5\t1\t1e5")? == "chr1\t0\t0\ta\t100000\t-\n"
+    assert bed_of("a\tchr1\t2.5\t020\t2\t007")? == "chr1\t1.5\t020\ta\t7\t+\n"
+    assert bed_of("a\tchr1\t10\t20\t+")? == "chr1\t9\t20\ta\t0\t+\n"
+    // Trailing empty fields do not count, so this row has too few.
+    assert bed_of("a\tchr1\t10\t20\t\t\t")? == ""
+    assert bed_of("a\tchr1\tstart\t200\t+")? == ""
+    let big = std.bytes.Bytes.new()
+    push_perl_number(mut big, 123456789012345678.0)
+    assert big.to_str()? == "1.23456789012346e+17"
+}
+
+test "findPeaks without its uniqmap files treats every base as unmappable" {
+    provide { std.sys.MemFs } {
+        let map = load_uniqmap_chrom("nowhere", "chr1")?
+        assert map.size == 0
+        let levels = map.profile(0, 500, 4)
+        assert levels.len() == 4
+        assert levels[3] == 0.0
+    }
+}
+
+test "unsupported options fail with status 1, unknown ones with HOMER's status 0" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert parse_tag_directory_args(["td", "-keepAll", "x.bam"]) is .Err(1)
+        assert parse_tag_directory_args(["td", "-bogus", "x.bam"]) is .Err(0)
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("bloodhomer makeTagDirectory does not support -keepAll")
+    }
+}
+
+test "a genome path loses a trailing r, and a missing one is read as an empty directory" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("g.fa", std.bytes.of_str(">chr1\nACGT\n"))?
+        let found = parse_tag_directory_args(["td", "-genome", "g.far", "x.bam"])
+        let .Ok(options) = move found else { assert false; return }
+        assert options.genome == .Some("g.fa")
+        assert !options.missing_genome
+        let lost = parse_tag_directory_args(["td", "-genome", "nope.fa", "x.bam"])
+        let .Ok(other) = move lost else { assert false; return }
+        assert other.missing_genome
+    }
+}
+
+test "findPeaks reports a transcript from a tag directory of only tags and tagInfo" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("td")?
+        // One read per 10 bp over chr1:1001-5001, five deep at the start site.
+        let tags = std.bytes.Bytes.new()
+        for _ in 0..5 { push_tag_line(mut tags, "", "chr1", Tag { p: 1001, len: 50, v: 8.0, d: 0 }) }
+        for i in 1..400u64 { push_tag_line(mut tags, "", "chr1", Tag { p: (1001 + 10 * i).to_i32(), len: 50, v: 1.0, d: 0 }) }
+        std.sys.Fs.write("td/chr1.tags.tsv", tags.view_of().to_vec())?
+        std.sys.Fs.write("td/tagInfo.txt", std.bytes.of_str("name\tUnique Positions\tTotal Tags\ngenome\t400\t439.0\n"))?
+        assert find_peaks(["td", "-style", "groseq", "-o", "p.txt"], "findPeaks td")? == 0
+        let text = std.sys.Fs.read_text("p.txt")?
+        assert text.contains("# total transcripts = 1\n")
+        // The row the container prints for the same directory.
+        assert text.contains("\nchr1-1-0\tchr1\t1001\t4991\t+\t0.139\t4140.000\n")
+    }
+}

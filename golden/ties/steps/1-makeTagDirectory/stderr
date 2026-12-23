@@ -1,0 +1,41 @@
+	Custom genome sequence file: ties.fa
+	Will parse file: ties.bam
+
+	Creating directory: s_tagdir and removing existing *.tags.tsv
+
+	Treating ties.bam as a bam file
+	Reading alignment file ties.bam
+
+	Optimizing tag files...
+	Estimated genome size = 406840
+	Estimated average read density = 0.077770 per bp
+	Total Tags = 31640.0
+	Total Positions = 29050
+	Average tag length = 52.5
+	Median tags per position = 1 (ideal: 1)
+	Average tags per position = 1.089
+	Fragment Length Estimate: 1925
+	Peak Width Estimate: 32
+		!!! No reliable estimate for peak size
+		Setting Peak width estimate to be equal to fragment length estimate
+	Autocorrelation quality control metrics:
+		Same strand fold enrichment: 0.9
+		Diff strand fold enrichment: 0.0
+		Same / Diff fold enrichment: 363.0
+
+		Guessing sample is strand specific RNA-Seq
+		Setting fragment length estimate to 75, edit tagInfo.txt to change
+
+	Checking GC bias...
+		Current Fragment length estimate: 75
+	Checking Tag/Fragment sequence for bias...
+		chr1
+	Reading whole genome at once...
+		chr2
+		chr10
+		chrX
+		chrM
+		KI270442.1
+		scaffold_9
+	Avg Fragment GC% = 43.99%
+	Avg Expected GC% = 44.19%
