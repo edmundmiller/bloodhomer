@@ -8,8 +8,7 @@ package:
 source:
   # The release asset scripts/package-source.sh builds: the source plus per-platform LLVM IR.
   url: https://github.com/edmundmiller/bloodhomer/releases/download/v{{ version }}/bloodhomer-{{ version }}-conda-src.tar.gz
-  # TODO(release): replace with the sha256 from the v0.1.0 release's SHA256SUMS.
-  sha256: 0000000000000000000000000000000000000000000000000000000000000000
+  sha256: 577ad25a73784aef120f2239d4c5150f137b5b1f64440c02d30ecdebd41ac1d1
   folder: src
 
 build:
