@@ -17,7 +17,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check that the tag matches package.blood
-        run: grep -qx " *version: \"${GITHUB_REF_NAME#v}\"" package.blood
+        run: |
+          grep -qx " *version: \"${GITHUB_REF_NAME#v}\"" package.blood
       - name: Install Blood 0.0.19
         run: |
           scripts/install-blood.sh "$RUNNER_TEMP/blood"
