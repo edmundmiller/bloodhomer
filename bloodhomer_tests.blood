@@ -142,5 +142,5 @@ test "findPeaks reports a transcript from a tag directory of only tags and tagIn
 }
 
 test "--version names the project version, then the HOMER release it ports" {
-    assert bloodhomer_version_line() == "bloodhomer 0.1.0 (HOMER 4.11.1)"
+    assert bloodhomer_version_line() == "bloodhomer 0.1.1 (HOMER 4.11.1)"
 }

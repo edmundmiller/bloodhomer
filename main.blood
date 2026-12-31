@@ -4,7 +4,7 @@ namespace bloodhomer
 // name it was invoked by or on its first argument.
 
 /// Project version; package.blood, recipe/meta.yaml and the `v*` release tag must agree.
-pub const BLOODHOMER_VERSION: str = "0.1.0"
+pub const BLOODHOMER_VERSION: str = "0.1.1"
 /// HOMER release whose GRO-seq behavior golden/ records.
 pub const HOMER_UPSTREAM_VERSION: str = "4.11.1"
 
