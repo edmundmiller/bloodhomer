@@ -45,6 +45,7 @@ reaches it; **not ported** = unreachable with the arguments nascent passes.
 | `findGroSeqTranscripts` (PeakFinder, TagLibrary) | `find_peaks` | done |
 | `getGroSeqThreshold` | — | not reached (threshold is 25) |
 | `ChrTags::findGroSeqTranscripts` | `chrom_transcripts` | done |
+| same, visiting only positions a transcript can start at (counts in 1/16ths, no `-uniqmap`) | `sparse_chrom_transcripts` | done; identical output |
 | `trimGroSeqTranscript` | `trim_transcript` | done |
 | `buildProfile` | `strand_profile` | done |
 | `UniqMapChrs::{loadData,getChr,buildUniqMapProfile,adjustProfile}` | `uniqmap.blood` | done |

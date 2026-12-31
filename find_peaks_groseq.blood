@@ -399,7 +399,7 @@ pub fn find_peaks(args: [str], cmd: str) -> u8
         for strand in 0..2u8 {
             if mapped is .Some(map) {
                 chrom_transcripts(chrom.tags.view_of(), name, strand, .Some(map), mut found)
-            } else {
+            } else if !sparse_chrom_transcripts(chrom.tags.view_of(), name, strand, mut found) {
                 chrom_transcripts(chrom.tags.view_of(), name, strand, .None, mut found)
             }
             if strand == 0 { forward = found.len() - before }

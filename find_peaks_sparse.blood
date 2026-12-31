@@ -1,0 +1,323 @@
+namespace bloodhomer
+
+// `chrom_transcripts` without walking every base. HOMER visits each position of each strand of
+// each chromosome (6.2 billion steps for hg38) to update four sliding window sums, yet a
+// transcript can only start where the next 250 bp hold at least 5 read starts, a tiny fraction
+// of the genome. When tag counts are multiples of 1/16 (whole reads, or HOMER's halves for
+// paired reads) every level and window sum is exact in f32 and f64, so a sum taken in any order
+// is bit-identical to HOMER's running sum.
+// This scan takes the same window sums from prefix sums over the reads and visits only those
+// positions. Minus strands are mirrored (x -> length - x) into the plus frame, where HOMER's two
+// strand loops become the same loop. Other tag counts, positions below 1 and `-uniqmap` fall back
+// to `chrom_transcripts`.
+
+// Counts are kept as integers in 1/16ths; f32 holds n/16 exactly for every n below 2^24.
+priv const SCALE: f64 = 16.0
+priv const EXACT_LIMIT: i64 = 16_777_216
+priv const READ_SPAN: i64 = 500
+priv const TSS_SPAN: i64 = 250
+priv const BODY_SPAN: i64 = 1000
+
+/// The 500 bp read profile as steps: `level[k]` holds on `[at[k], at[k + 1])`, `below[k]` is the
+/// profile summed over `[0, at[k])`. The last level is 0.
+pub struct Steps {
+    pub at: Vec<i64> = []
+    pub level: Vec<i64> = []
+    pub below: Vec<i64> = []
+}
+
+/// Read starts at distinct sorted positions; `below[k]` counts the starts before `at[k]`, with
+/// one extra entry for the total.
+pub struct Starts {
+    pub at: Vec<i64> = []
+    pub count: Vec<i64> = []
+    pub below: Vec<i64> = []
+}
+
+/// An index into `Steps` or `Starts` that only moves forward, for queries that never decrease.
+@derive(Copy)
+pub struct Cursor {
+    pub k: u64 = 0
+}
+
+/// Profile sum over `[0, x)`.
+priv fn steps_below(s: Steps, mut c: Cursor, x: i64) -> i64 {
+    let n = s.at.len()
+    if n == 0 || x <= s.at[0] { return 0 }
+    while c.k + 1 < n && s.at[c.k + 1] <= x { c.k += 1 }
+    s.below[c.k] + s.level[c.k] * (x - s.at[c.k])
+}
+
+/// Profile level at `x`.
+priv fn steps_level(s: Steps, mut c: Cursor, x: i64) -> i64 {
+    let n = s.at.len()
+    if n == 0 || x < s.at[0] { return 0 }
+    while c.k + 1 < n && s.at[c.k + 1] <= x { c.k += 1 }
+    s.level[c.k]
+}
+
+/// First position at or after `x` whose level is at most `PSEUDO_COUNT`.
+priv fn steps_run_end(s: Steps, x: i64) -> i64 {
+    let n = s.at.len()
+    if n == 0 || x < s.at[0] { return x }
+    let lo: u64 = 0
+    let hi: u64 = n
+    // The last step starting at or before `x`.
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        if s.at[mid] <= x { lo = mid } else { hi = mid }
+    }
+    if s.level[lo].to_f64() / SCALE <= PSEUDO_COUNT { return x }
+    let k = lo + 1
+    while s.level[k].to_f64() / SCALE > PSEUDO_COUNT { k += 1 }
+    s.at[k]
+}
+
+/// Starts before `x`.
+priv fn starts_below(s: Starts, mut c: Cursor, x: i64) -> i64 {
+    while c.k < s.at.len() && s.at[c.k] < x { c.k += 1 }
+    s.below[c.k]
+}
+
+/// Index of the first start at or after `x`.
+priv fn starts_seek(s: Starts, x: i64) -> u64 {
+    let lo: u64 = 0
+    let hi: u64 = s.at.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if s.at[mid] < x { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// Where a read starting at plus-frame `x` stops covering: HOMER extends plus reads 500 bp
+/// toward their 3' end, and minus reads too but never below base 1, which mirrors to `length`.
+@inline
+priv fn read_end(x: i64, strand: u8, length: i64) -> i64 {
+    if strand == 0 { x + READ_SPAN } else { std.num.min(x + READ_SPAN, length) }
+}
+
+/// The reads of one strand in the plus frame, ascending, counts in 1/16ths; false when a count is
+/// not a multiple of 1/16.
+priv fn plus_frame_reads(tags: [Tag], strand: u8, length: i64, mut xs: Vec<i64>, mut vs: Vec<i64>) -> bool {
+    let n = tags.len()
+    for j in 0..n {
+        let k = if strand == 0 { j } else { n - 1 - j }
+        if tags[k].d != strand { continue }
+        let v = tags[k].v.to_f64() * SCALE
+        if tags[k].p < 1 || !(v >= 0.0) || v >= EXACT_LIMIT.to_f64() || v != v.to_i64().to_f64() {
+            return false
+        }
+        let p = tags[k].p.to_i64()
+        xs.push(if strand == 0 { p } else { length - p })
+        vs.push(v.to_i64())
+    }
+    true
+}
+
+/// The profile of `xs`/`vs` as steps; `.None` when a level reaches `EXACT_LIMIT`.
+priv fn build_steps(xs: [i64], vs: [i64], strand: u8, length: i64) -> Option<Steps> {
+    let s = Steps {}
+    let n = xs.len()
+    let a: u64 = 0
+    let b: u64 = 0
+    let level: i64 = 0
+    while b < n {
+        let end = read_end(xs[b], strand, length)
+        let x = if a < n { std.num.min(xs[a], end) } else { end }
+        while a < n && xs[a] == x {
+            level += vs[a]
+            a += 1
+        }
+        while b < n && read_end(xs[b], strand, length) == x {
+            level -= vs[b]
+            b += 1
+        }
+        if level >= EXACT_LIMIT { return .None }
+        let k = s.at.len()
+        let below = if k == 0 { 0 } else { s.below[k - 1] + s.level[k - 1] * (x - s.at[k - 1]) }
+        s.at.push(x)
+        s.level.push(level)
+        s.below.push(below)
+    }
+    .Some(move s)
+}
+
+priv fn build_starts(xs: [i64], vs: [i64]) -> Starts {
+    let s = Starts {}
+    s.below.push(0)
+    for k in 0..xs.len() {
+        let n = s.at.len()
+        if n > 0 && s.at[n - 1] == xs[k] {
+            s.count[n - 1] += vs[k]
+        } else {
+            s.at.push(xs[k])
+            s.count.push(vs[k])
+            s.below.push(0)
+        }
+        s.below[s.at.len()] = s.below[s.at.len() - 1] + s.count[s.at.len() - 1]
+    }
+    s
+}
+
+/// `trimGroSeqTranscript` in the plus frame, as `trim_transcript`: only read starts can move the
+/// 3' end, so only they are visited.
+priv fn sparse_trim(st: Starts, mut t: Transcript) -> f64 {
+    let first_end = std.num.min(t.end, t.start + BODY_SPAN)
+    let new_end = t.start
+    let n: f64 = 0.0
+    let sum: f64 = 0.0
+    if first_end > t.start {
+        n = (first_end - t.start).to_f64()
+        let k = starts_seek(st, t.start)
+        let last = starts_seek(st, first_end)
+        sum = (st.below[last] - st.below[k]).to_f64() / SCALE
+        if last > k { new_end = st.at[last - 1] + FRAGMENT_LENGTH }
+    }
+    if !(n > 1.0) {
+        t.end = new_end
+        t.length = 0.0
+        return 0.0
+    }
+    let initial = sum / n
+    let k = starts_seek(st, t.start + BODY_SPAN)
+    let back = Cursor { k: starts_seek(st, t.start + 1) }
+    while k < st.at.len() && st.at[k] < t.end {
+        let x = st.at[k]
+        // HOMER's running sum here covers `[x - 999, x]`.
+        let window = (st.below[k + 1] - starts_below(st, mut back, x - BODY_SPAN + 1)).to_f64() / SCALE
+        if window / n > initial / END_FOLD { new_end = x + FRAGMENT_LENGTH }
+        k += 1
+    }
+    t.end = new_end
+    t.length = (t.end - t.start).to_f64().to_f32()
+    t.depth = initial.to_f32()
+    initial
+}
+
+/// Close `t` at plus-frame `at`, keeping it if it holds `TAG_THRESHOLD` reads; minus transcripts
+/// go back to their own frame.
+priv fn sparse_close(st: Starts, move t: Transcript, at: i64, strand: u8, length: i64, mut found: Vec<Transcript>) {
+    t.end = at
+    let density = sparse_trim(st, mut t)
+    if density * (t.end - t.start).to_f64() < TAG_THRESHOLD { return }
+    if strand == 1 {
+        let start = length - t.end
+        t.end = length - t.start
+        t.start = start
+    }
+    found.push(move t)
+}
+
+/// `chrom_transcripts` for one strand without `-uniqmap`; false (with `found` untouched) when the
+/// counts are not exact, so the caller runs `chrom_transcripts` instead.
+pub fn sparse_chrom_transcripts(tags: [Tag], chrom: str, strand: u8, mut found: Vec<Transcript>) -> bool {
+    if tags.len() == 0 { return true }
+    let length = tags[tags.len() - 1].p.to_i64() + 1 + 1000
+    let xs: Vec<i64> = []
+    let vs: Vec<i64> = []
+    if !plus_frame_reads(tags, strand, length, mut xs, mut vs) { return false }
+    let built = build_steps(xs.view_of(), vs.view_of(), strand, length)
+    let .Some(steps) = built else { return false }
+    let st = build_starts(xs.view_of(), vs.view_of())
+
+    let c_body_hi = Cursor {}
+    let c_body_lo = Cursor {}
+    let c_back_hi = Cursor {}
+    let c_back_lo = Cursor {}
+    let c_level = Cursor {}
+    let c_tss_hi = Cursor {}
+    let c_tss_lo = Cursor {}
+    let open: Option<Transcript> = .None
+    let close_at: i64 = 0
+    let index: u64 = 1
+
+    // Sweep the positions `i` whose TSS window `[i, i + 250)` holds more than `TSS_FOLD` starts (the
+    // fold subtracts `tss_back`, at least as large as the pseudo-count `tss` adds): a start at
+    // `x` enters the window at `i = x - 249` and leaves at `i = x + 1`. HOMER's TSS window stops
+    // sliding at `length - 251`, past the last read, and its fold needs `i >= 1000`.
+    let first = BODY_SPAN
+    let last = length - TSS_SPAN - 1
+    let n = st.at.len()
+    let a: u64 = 0
+    let b: u64 = 0
+    let in_window: i64 = 0
+    while b < n {
+        let enter = if a < n { st.at[a] - TSS_SPAN + 1 } else { std.i64.MAX }
+        let leave = st.at[b] + 1
+        let pos = std.num.min(enter, leave)
+        while a < n && st.at[a] - TSS_SPAN + 1 == pos {
+            in_window += st.count[a]
+            a += 1
+        }
+        while b < n && st.at[b] + 1 == pos {
+            in_window -= st.count[b]
+            b += 1
+        }
+        if !(in_window.to_f64() / SCALE > TSS_FOLD) { continue }
+        let next_enter = if a < n { st.at[a] - TSS_SPAN + 1 } else { std.i64.MAX }
+        let next = if b < n { std.num.min(next_enter, st.at[b] + 1) } else { next_enter }
+        let lo = std.num.max(pos, first)
+        let hi = std.num.min(next - 1, last)
+        let tss = PSEUDO_COUNT + in_window.to_f64() / SCALE
+        let from = lo
+        while from <= hi {
+            let tss_back = PSEUDO_COUNT
+                + (starts_below(st, mut c_tss_hi, from + 1) - starts_below(st, mut c_tss_lo, from - TSS_SPAN + 1)).to_f64() / SCALE
+            let tss_fold = tss - tss_back
+            // `tss_back` covers `[i - 249, i]`: it next changes when a start enters at `i = x` or
+            // leaves at `i = x + 250`.
+            let next_in = if c_tss_hi.k < n { st.at[c_tss_hi.k] } else { std.i64.MAX }
+            let next_out = if c_tss_lo.k < n { st.at[c_tss_lo.k] + TSS_SPAN } else { std.i64.MAX }
+            let to = std.num.min(std.num.min(next_in, next_out) - 1, hi)
+            let i = from
+            from = to + 1
+            if !(tss_fold > TSS_FOLD) { continue }
+            while i <= to {
+            if steps_level(steps, mut c_level, i).to_f64() / SCALE > PSEUDO_COUNT {
+                let m = std.num.min(i, length - BODY_SPAN - 1)
+                let body = PSEUDO_COUNT
+                    + (steps_below(steps, mut c_body_hi, m + BODY_SPAN) - steps_below(steps, mut c_body_lo, m)).to_f64() / SCALE
+                let back = PSEUDO_COUNT
+                    + (steps_below(steps, mut c_back_hi, i + 1) - steps_below(steps, mut c_back_lo, i - BODY_SPAN + 1)).to_f64() / SCALE
+                if body / back > BODY_FOLD {
+                    if open.is_some() && close_at <= i {
+                        if std.mem.take(mut open) is .Some(t) { sparse_close(st, t.clone(), close_at, strand, length, mut found) }
+                    }
+                    let begin = true
+                    if open is .Some(t) {
+                        if i - t.start < BODY_SPAN {
+                            begin = false
+                            // A stronger start inside the first body window moves the 5' end.
+                            if tss_fold > t.depth.to_f64() {
+                                let moved = std.mem.take(mut open)
+                                if moved is .Some(t) {
+                                    let t = t.clone()
+                                    t.start = i
+                                    t.depth = tss_fold.to_f32()
+                                    open = .Some(move t)
+                                }
+                            }
+                        }
+                    }
+                    if begin {
+                        if std.mem.take(mut open) is .Some(t) { sparse_close(st, t.clone(), i, strand, length, mut found) }
+                        open = .Some(Transcript {
+                            name: "$chrom-$index-$strand", chrom: chrom.clone(), start: i, end: i,
+                            strand, depth: tss_fold.to_f32(),
+                        })
+                        close_at = steps_run_end(steps, i)
+                        index += 1
+                    }
+                }
+            }
+            i += 1
+            }
+        }
+    }
+    // HOMER's scan ends at base 1 of a minus strand without closing a transcript still open there.
+    if close_at < length {
+        if std.mem.take(mut open) is .Some(t) { sparse_close(st, t.clone(), close_at, strand, length, mut found) }
+    }
+    true
+}
