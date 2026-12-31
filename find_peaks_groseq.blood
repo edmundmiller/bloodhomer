@@ -326,7 +326,7 @@ priv fn unwritable_output(path: str) -> u8 needs { std.sys.Stdio } {
 
 /// Run findPeaks; returns HOMER's exit status.
 pub fn find_peaks(args: [str], cmd: str) -> u8
-    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     if args.len() == 0 { return peaks_usage("") }
     if args[0].starts_with("-") { return peaks_usage("!!! First argument needs to be a <tag directory>") }
     let dir = args[0].clone()
@@ -377,7 +377,47 @@ pub fn find_peaks(args: [str], cmd: str) -> u8
     let order = homer_chrom_sorted(names)
     let found: Vec<Transcript> = []
     let sizes: Map<str, i64> = []
+    if uniqmap.is_none() {
+        // Load in HOMER's order, scan every strand at once, then report in order. A tag file that
+        // fails to load ends the run after the chromosomes before it are reported, as in HOMER.
+        let chroms: Vec<ChromTags> = []
+        let failed: Option<std.sys.IoError> = .None
+        for c in order {
+            let loaded = try tags.chrom(dir, names[c])
+            match loaded {
+                .Ok(chrom) => chroms.push(move chrom),
+                .Err(e) => {
+                    failed = .Some(e)
+                    break
+                },
+            }
+        }
+        let units: Vec<u64> = [k for k in 0..2 * chroms.len()]
+        let view = chroms.view_of()
+        let scanned = std.tasks.par_map(units.view_of()) { k =>
+            let part: Vec<Transcript> = []
+            let exact = sparse_chrom_transcripts(view[k / 2].tags.view_of(), view[k / 2].name, (k % 2).to_u8(), mut part)
+            if exact { Option.Some(move part) } else { Option.None }
+        }
+        for c in 0..chroms.len() {
+            let chrom = view[c]
+            sizes.insert(chrom.name.clone(), chrom.size)
+            let before = found.len()
+            let forward: u64 = 0
+            for strand in 0..2u8 {
+                if scanned[2 * c + strand.to_u64()] is .Some(part) {
+                    for t in part { found.push(t.clone()) }
+                } else {
+                    chrom_transcripts(chrom.tags.view_of(), chrom.name, strand, .None, mut found)
+                }
+                if strand == 0 { forward = found.len() - before }
+            }
+            std.sys.Stdio.eprintln("\t\t${chrom.name} ... $forward+ ${found.len() - before - forward}-")
+        }
+        if failed is .Some(e) { fail e }
+    }
     for c in order {
+        if uniqmap.is_none() { break }
         let name = names[c].clone()
         let chrom = tags.chrom(dir, name)?
         sizes.insert(name.clone(), chrom.size)

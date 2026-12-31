@@ -88,7 +88,7 @@ test "findPeaks without its uniqmap files treats every base as unmappable" {
 }
 
 test "unsupported options fail with status 1, unknown ones with HOMER's status 0" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         assert parse_tag_directory_args(["td", "-keepAll", "x.bam"]) is .Err(1)
         assert parse_tag_directory_args(["td", "-bogus", "x.bam"]) is .Err(0)
         assert std.sys.Stdio.Capture.stderr_text()?.contains("bloodhomer makeTagDirectory does not support -keepAll")
@@ -104,7 +104,7 @@ test "unsupported options fail with status 1, unknown ones with HOMER's status 0
 }
 
 test "a -single tag directory fails instead of reporting nothing" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("td")?
         std.sys.Fs.write("td/tagInfo.txt", std.bytes.of_str("name\tUnique Positions\tTotal Tags\ngenome\t1\t1.0\nsingleTagFile=true\n"))?
         assert find_peaks(["td", "-style", "groseq", "-o", "p.txt"], "")? == 1
@@ -125,7 +125,7 @@ test "a genome path loses a trailing r, and a missing one is read as an empty di
 }
 
 test "findPeaks reports a transcript from a tag directory of only tags and tagInfo" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("td")?
         // One read per 10 bp over chr1:1001-5001, five deep at the start site.
         let tags = std.bytes.Bytes.new()
